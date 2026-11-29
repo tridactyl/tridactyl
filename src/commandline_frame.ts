@@ -111,7 +111,7 @@ theme(document.querySelector(":root"))
 function resizeArea() {
     if (commandline_state.isVisible) {
         Messaging.messageOwnTab("commandline_content", "show")
-        focus()
+        if (document.activeElement !== commandline_state.clInput) focus()
     }
 }
 window.addEventListener("tridactyl-refresh-completions", resizeArea)
@@ -353,6 +353,7 @@ export function refresh_completions(exstr: string) {
 }
 
 function refreshCompletions(exstr: string) {
+    const session = commandSession
     if (!commandline_state.activeCompletions) enableCompletions()
     // We can't use the regular logging mechanism because the user is using the command line.
     return Promise.all(
@@ -360,7 +361,7 @@ function refreshCompletions(exstr: string) {
             comp
                 .filter(exstr)
                 .then(() => {
-                    if (comp.shouldRefresh()) {
+                    if (session === commandSession && comp.shouldRefresh()) {
                         return resizeArea()
                     }
                 })
