@@ -162,9 +162,8 @@ export function getCommandlineFns(cmdline_state: {
             cmdline_state.clear(true)
             cmdline_state.keyEvents = []
 
-            // Try to make the close cmdline animation as smooth as possible.
-            messageOwnTab("commandline_content", "hide")
-            messageOwnTab("commandline_content", "blur")
+            // Return focus to the page before the next keydown can reach this input.
+            document.dispatchEvent(new Event("tridactyl-close-commandline"))
             // Delete all completion sources - I don't think this is required, but this
             // way if there is a transient bug in completions it shouldn't persist.
             const completions = cmdline_state.activeCompletions || []
