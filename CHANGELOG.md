@@ -1,5 +1,36 @@
 # Tridactyl changelog
 
+# Release 1.25.2 / Unreleased
+
+- New features
+
+    - `:reader` now uses defuddle, Obsidian's decluttering library, improving behaviour on complex sites like Wikipedia ([#5514](https://github.com/tridactyl/tridactyl/issues/5514))
+    - `:reader` now works between browser restarts ([#5535](https://github.com/tridactyl/tridactyl/issues/5535))
+    - `:apropos` now shows matches of multiple words in any order and with any number of words between them
+    - `:splitnext` added bound to `gs{w,l,h}` to switch between split windows. There's no official API for creating them yet, but on Linux with xdotool and `:native` working you can use the new `;n` hint mode to open them. Or manually right click a link and press `m` ([#5493](https://github.com/tridactyl/tridactyl/issues/5493))
+    - counts are now supported in visual mode ([#5526](https://github.com/tridactyl/tridactyl/issues/5526))
+
+- Bug fixes
+
+    - `:smoothscrollwizard` no longer breaks visual binds ([#5543](https://github.com/tridactyl/tridactyl/issues/5543))
+    - `bindurl` now works as expected even if there are three or more matching rules for a page ([#5573](https://github.com/tridactyl/tridactyl/issues/5573))
+    - arrow keys no longer navigate history in command line due to clashes with completion selection ([#5565](https://github.com/tridactyl/tridactyl/issues/5565))
+    - `:taball` now correctly shows private window icons
+    - `:find` bikeshedded a bit, with `:set [completion].insertcompletion false` added to prevent insertion of meaningless completions, so autoselect can be enabled.
+    - hinting is now less broken on pages that like to add and remove iframes ([#5537](https://github.com/tridactyl/tridactyl/issues/5537))
+    - `:reset` and `:unset` now work again in modes that inherit from other modes, like `input` ([#5532](https://github.com/tridactyl/tridactyl/issues/5532))
+
+- Miscellaneous
+    - `:colours arc` added inspired by the now defunct Arc browser ([#5565](https://github.com/tridactyl/tridactyl/issues/5565))
+    - `:source` now tells you which file it read ([#5505](https://github.com/tridactyl/tridactyl/issues/5505))
+    - various ESLint rules to make it harder to add key even security bugs ([#1833](https://github.com/tridactyl/tridactyl/issues/1833))
+
+Thanks to all of our contributors for this release: Oliver Blanthorn, dependabot[bot], Chic-Tweetz, C-Furber, Imran Khan, Mustafa Senoglu, YruLoz and bennyyip.
+
+Extra special thanks go to C-Furber, Mustafa Senoglu and YruLoz who all contributed for the first time.
+
+Last, but not least - thank you to everyone who reported the issues we closed in this release: bovine3dom, Chic-Tweetz, archerhush, dwawlyn, foxbenjaminfox, GHolk, Johnny1000, lcvp, natrys and Nihal-io.
+
 # Release 1.25.1 / 2026-09-08
 
 - New features
