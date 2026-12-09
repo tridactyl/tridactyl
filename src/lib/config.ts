@@ -1383,6 +1383,10 @@ export class default_config {
              * Whether to use unicode symbols to display tab statuses
              */
             statusstylepretty: "false",
+            /**
+             * Symbols marking the current and alternate tab in completions. Also accepted by [[tab]] in place of "%" and "#", e.g. `:set completions.Tab.statussymbols.alternate @`
+             */
+            statussymbols: { current: "%", alternate: "#" },
         },
         TabAll: {
             insertcompletion: "false",
