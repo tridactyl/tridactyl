@@ -27,7 +27,8 @@ Tridactyl uses a similar notation to Vim for keys with modifiers: `<C-x>` means 
 -   `p` opens the clipboard contents as a web page, or searches for it, in the current tab. `P` opens it in a new tab
     -   Protip: quickly search for the source of a quote by using `;p` to copy a paragraph, and `P` to search the internet for it
 -   `zi`,`zo`,`zz` zoom in, out and return to the default zoom
--   Search text with Firefox's standard `/` binding, jump from match to match with `<C-g>` or `<C-G>` (note that it isn't possible to rebind searching/jumping between matches for now). If you want to use Firefox's `<C-f>` search you'll have to run `unbind <C-f>` (unless you're on a Mac where Firefox's find mode is bound to `<M-f>`).
+-   Press `/` to open Firefox's Quick Find bar. While the search field has focus, press `<C-f>` (`<M-f>` on macOS) to open the full Find bar. Options such as **Match case** also apply to subsequent Quick Find searches. Jump between matches with `<C-g>` or `<C-G>` (these search and navigation keys cannot currently be rebound).
+    -   To open the full Find bar directly from normal mode with `<C-f>`, run `unbind <C-f>`. On macOS, `<M-f>` already opens it.
 
 *   `<C-v>` sends the next keystroke to the current website, bypassing bindings
 
