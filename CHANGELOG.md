@@ -1,6 +1,6 @@
 # Tridactyl changelog
 
-# Release 1.25.2 / Unreleased
+# Release 1.25.2 / 2026-12-14
 
 - New features
 
@@ -19,13 +19,14 @@
     - `:find` bikeshedded a bit, with `:set [completion].insertcompletion false` added to prevent insertion of meaningless completions, so autoselect can be enabled.
     - hinting is now less broken on pages that like to add and remove iframes ([#5537](https://github.com/tridactyl/tridactyl/issues/5537))
     - `:reset` and `:unset` now work again in modes that inherit from other modes, like `input` ([#5532](https://github.com/tridactyl/tridactyl/issues/5532))
+    - rapidly closing and re-opening the commandline is now more reliable ([#5576](https://github.com/tridactyl/tridactyl/issues/5576))
 
 - Miscellaneous
     - `:colours arc` added inspired by the now defunct Arc browser ([#5565](https://github.com/tridactyl/tridactyl/issues/5565))
     - `:source` now tells you which file it read ([#5505](https://github.com/tridactyl/tridactyl/issues/5505))
     - various ESLint rules to make it harder to add key even security bugs ([#1833](https://github.com/tridactyl/tridactyl/issues/1833))
 
-Thanks to all of our contributors for this release: Oliver Blanthorn, dependabot[bot], Chic-Tweetz, C-Furber, Imran Khan, Mustafa Senoglu, YruLoz and bennyyip.
+Thanks to all of our contributors for this release: Oliver Blanthorn, dependabot[bot], Chic-Tweetz, C-Furber, Imran Khan, Mustafa Senoglu, YruLoz, bennyyip and repparw.
 
 Extra special thanks go to C-Furber, Mustafa Senoglu and YruLoz who all contributed for the first time.
 
