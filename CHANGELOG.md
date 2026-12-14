@@ -1,6 +1,6 @@
 # Tridactyl changelog
 
-# Release 1.25.2 / Unreleased
+# Release 1.25.2 / 2026-12-14
 
 - New features
 
