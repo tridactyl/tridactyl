@@ -361,6 +361,7 @@ class HintState {
         const prevIndex = this.hints.indexOf(
             this.selectedHints[this.selectedHints.length - 2],
         )
+        if (lastIndex < 0 || prevIndex < 0) return
         const distance = lastIndex - prevIndex
 
         if (distance > 0) {
@@ -410,6 +411,13 @@ class HintState {
 
 /** @hidden*/
 export let modeState: HintState
+let refreshObserver: MutationObserver | undefined
+let refreshTimer: number | undefined
+
+function isOwnClassMutation(m: MutationRecord): boolean {
+    const strip = (s: string) => s.replace(/\bTridactylHint(?:Elem|Active)\b/g, "").replace(/\s+/g, " ").trim()
+    return m.attributeName === "class" && strip(m.oldValue || "") === strip((m.target as Element).getAttribute("class") || "")
+}
 
 interface Hintables {
     elements: Element[]
@@ -490,12 +498,20 @@ export function hintPage(
     resolve: (x?) => void = () => {}, // eslint-disable-line @typescript-eslint/no-empty-function
     reject: (x?) => void = () => {}, // eslint-disable-line @typescript-eslint/no-empty-function
     rapid = false,
+    refresh?: () => Promise<Hintables[]>,
 ) {
     reset() // Tidy up in case any previous hinting wasn't exited cleanly
     const buildHints: HintBuilder = defaultHintBuilder()
     const filterHints: HintFilter = defaultHintFilter()
     contentState.mode = "hint"
     modeState = new HintState(filterHints, resolve, reject, rapid)
+    const state = modeState
+    const onRapidSelect = (hint: Hint) => {
+        hint.result = onSelect(hint.target)
+        state.selectedHints.push(hint)
+        if (state.selectedHints.length > 1 && config.get("hintshift") === "true") state.shiftHints()
+        removeFilteredCharClass(state)
+    }
 
     if (!rapid) {
         buildHints(hintableElements, hint => {
@@ -506,18 +522,7 @@ export function hintPage(
             if (modeState === state) reset()
         })
     } else {
-        buildHints(hintableElements, hint => {
-            const state = modeState
-            hint.result = onSelect(hint.target)
-            state.selectedHints.push(hint)
-            if (
-                state.selectedHints.length > 1 &&
-                config.get("hintshift") === "true"
-            ) {
-                state.shiftHints()
-            }
-            removeFilteredCharClass(state)
-        })
+        buildHints(hintableElements, onRapidSelect)
     }
 
     if (!modeState.hints.length) {
@@ -585,6 +590,28 @@ export function hintPage(
     modeState.deOverlap()
     window.removeEventListener("scroll", updateHudOffset)
     window.addEventListener("scroll", updateHudOffset)
+
+    if (rapid && refresh) {
+        const rebuild = async () => {
+            const hintables = await refresh()
+            if (modeState !== state || state.filter) return
+            state.hints.forEach(h => (h.hidden = true))
+            for (const h of [state.hintHost, state.highlightHost, state.outlineHost]) h?.replaceChildren()
+            state.hints.length = 0
+            buildHints(hintables, onRapidSelect)
+            if (!state.hints.length) return reset()
+            state.hints.forEach(h => (h.hidden = false))
+            state.focusedHint = state.hints[0]
+            state.focusedHint.focused = true
+            state.deOverlap()
+        }
+        refreshObserver = new MutationObserver(ms => {
+            if (!ms.some(m => !state.hud.contains(m.target) && !isOwnClassMutation(m))) return
+            clearTimeout(refreshTimer)
+            refreshTimer = setTimeout(rebuild, 100)
+        })
+        refreshObserver.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeOldValue: true })
+    }
 }
 
 /** @hidden */
@@ -1263,6 +1290,8 @@ function filterHintsVimperator(query: string, reflow = false) {
  * Remove all hints, reset STATE.
  **/
 function cleanup() {
+    refreshObserver?.disconnect()
+    clearTimeout(refreshTimer)
     const state = modeState
     modeState = undefined
     if (state) state.cleanUpHints()
