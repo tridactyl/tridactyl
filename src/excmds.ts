@@ -3769,7 +3769,15 @@ browser.tabs.onCreated.addListener(tgroupHandleTabCreated)
 browser.tabs.onRemoved.addListener(tgroupHandleTabRemoved)
 browser.tabs.onDetached.addListener(tgroupHandleTabDetached)
 browser.tabs.onAttached.addListener(tgroupHandleTabAttached)
-browser.tabs.onActivated.addListener(tgroupHandleTabActivated)
+browser.tabs.onActivated.addListener(activeInfo => {
+    if (hasNativeTabGroups()) {
+        windowTgroup(activeInfo.windowId)
+            .then(group => setContentStateGroup(group ?? ""))
+            .catch(() => undefined)
+        return
+    }
+    return tgroupHandleTabActivated(activeInfo)
+})
 browser.tabs.onUpdated.addListener(tgroupHandleTabUpdated)
 // }
 
@@ -3777,6 +3785,17 @@ browser.tabs.onUpdated.addListener(tgroupHandleTabUpdated)
 //#content
 export function setContentStateGroup(name: string) {
     contentState.group = name
+}
+
+//#background_helper
+function parseNameAndColor(args: string[]): [string, TabGroupColor | undefined] {
+    if (args.length > 1) {
+        const maybeColor = normalizeColor(args[args.length - 1])
+        if (maybeColor !== undefined) {
+            return [args.slice(0, -1).join(" "), maybeColor]
+        }
+    }
+    return [args.join(" "), undefined]
 }
 
 /**
@@ -3800,7 +3819,11 @@ export function setContentStateGroup(name: string) {
  *
  */
 //#background
-export async function tgroupcreate(name: string, color?: string) {
+export async function tgroupcreate(...args: string[]) {
+    const [name, color] = parseNameAndColor(args)
+    if (!name) {
+        throw new Error("Tab group name is required")
+    }
     const promises = []
     const groups = await tgroups()
 
@@ -3917,6 +3940,9 @@ export async function tgroupcreate(name: string, color?: string) {
 //#background
 export async function tgroupswitch(...nameParts: string[]) {
     const name = nameParts.join(" ")
+    if (!name) {
+        throw new Error("Tab group name is required")
+    }
     if (name === "#") {
         return tgrouplast().then(() => name)
     }
@@ -3957,7 +3983,9 @@ export async function tgrouplast() {
         throw new Error("No last tab group")
     }
 
-    return tgroupActivateLast()
+    const name = await tgroupActivateLast()
+    if (name !== undefined) setContentStateGroup(name)
+    return name
 }
 
 /**
@@ -3967,7 +3995,11 @@ export async function tgrouplast() {
  *
  */
 //#background
-export async function tgrouprename(name: string) {
+export async function tgrouprename(...nameParts: string[]) {
+    const name = nameParts.join(" ")
+    if (!name) {
+        throw new Error("Tab group name is required")
+    }
     if ((await tgroups()).size == 0) {
         throw new Error("No tab groups exist")
     }
@@ -3993,7 +4025,8 @@ export async function tgrouprename(name: string) {
  *
  */
 //#background
-export async function tgroupclose(name?: string) {
+export async function tgroupclose(...nameParts: string[]) {
+    const name = nameParts.length > 0 ? nameParts.join(" ") : undefined
     const groups = await tgroups()
     if (groups.size == 0) {
         throw new Error("No tab groups exist")
@@ -4006,7 +4039,7 @@ export async function tgroupclose(name?: string) {
         let closeGroup = currentGroup
         if (name === "#") {
             closeGroup = await windowLastTgroup()
-            if (name === undefined) {
+            if (closeGroup === undefined) {
                 throw new Error("No alternate tab group")
             }
         } else if (name !== undefined) {
@@ -4016,10 +4049,11 @@ export async function tgroupclose(name?: string) {
         if (closeGroup === currentGroup) {
             newTabGroup = await tgroupActivateLast()
         }
-        await tgroupTabs(closeGroup).then(tabs => {
-            browser.tabs.remove(tabs.map(tab => tab.id))
-        })
-        return tgroupClearOldInfo(closeGroup).then(() => newTabGroup)
+        const tabsToClose = await tgroupTabs(closeGroup)
+        await browser.tabs.remove(tabsToClose.map(tab => tab.id))
+        await tgroupClearOldInfo(closeGroup)
+        if (newTabGroup !== undefined) setContentStateGroup(newTabGroup)
+        return newTabGroup
     }
 }
 
@@ -4036,8 +4070,8 @@ export async function tgroupclose(name?: string) {
  *
  */
 //#background
-export async function tgroupattach(name: string) {
-    return tgroupmoveTab(name)
+export async function tgroupattach(...nameParts: string[]) {
+    return tgroupmoveTab(nameParts.join(" "))
 }
 
 /**
@@ -4053,13 +4087,16 @@ export async function tgroupattach(name: string) {
  *
  */
 //#background
-export async function tgroupmove(name: string) {
-    return tgroupmoveTab(name)
+export async function tgroupmove(...nameParts: string[]) {
+    return tgroupmoveTab(nameParts.join(" "))
 }
 
 /** Shared implementation for [[tgroupattach]] and [[tgroupmove]]. */
 //#background_helper
 async function tgroupmoveTab(name: string) {
+    if (!name) {
+        throw new Error("Tab group name is required")
+    }
     const groups = await tgroups()
     const currentGroup = await windowTgroup()
 
@@ -4081,29 +4118,46 @@ async function tgroupmoveTab(name: string) {
         await setTgroups(groups)
     }
 
+    if (hasNativeTabGroups()) {
+        const currentTab = await activeTab()
+        const oldGroupId = currentTab.groupId
+        const oldGroupTabs =
+            oldGroupId !== undefined && oldGroupId !== -1
+                ? await browserBg.tabs.query({ windowId: currentTab.windowId, groupId: oldGroupId })
+                : []
+        await setTabTgroup(name, currentTab.id)
+        const updatedTab = await browserBg.tabs.get(currentTab.id)
+        if (updatedTab.groupId !== undefined && updatedTab.groupId !== -1) {
+            await browserBg.tabGroups.update(updatedTab.groupId, { collapsed: false }).catch(() => undefined)
+        }
+        if (oldGroupId === undefined || oldGroupId === -1 || oldGroupTabs.length <= 1) {
+            setContentStateGroup(name)
+            return name
+        }
+        const remaining = oldGroupTabs.filter(tab => tab.id !== currentTab.id).sort((a, b) => b.lastAccessed - a.lastAccessed)
+        await tabSetActive(remaining[0].id)
+        setContentStateGroup(currentGroup ?? "")
+        return currentGroup
+    }
+
     const tabCount = await tgroupTabs(currentGroup).then(tabs => tabs.length)
 
     await setTabTgroup(name)
-    setContentStateGroup(name)
     const currentTabId = await activeTabId()
 
     // switch to other group if this is the last tab in the current group
     if (tabCount == 1) {
+        setContentStateGroup(name)
         return Promise.all([
             tgroupClearOldInfo(currentGroup, name),
-            hasNativeTabGroups()
-                ? Promise.resolve()
-                : tgroupTabs(name).then(tabs => {
-                      browserBg.tabs.show(tabs.map(tab => tab.id))
-                  }),
+            tgroupTabs(name).then(tabs => {
+                browserBg.tabs.show(tabs.map(tab => tab.id))
+            }),
         ]).then(() => name)
     } else {
         const lastTabId = await tgroupLastTabId(currentGroup)
         await tabSetActive(lastTabId)
-        if (!hasNativeTabGroups()) {
-            return browser.tabs.hide(currentTabId).then(() => currentGroup)
-        }
-        return currentGroup
+        return browser.tabs.hide(currentTabId).then(() => currentGroup)
     }
 }
 
@@ -4162,7 +4216,11 @@ export function tgroupcolors() {
  *
  */
 //#background
-export async function tgroupcollect(name: string, color?: string) {
+export async function tgroupcollect(...args: string[]) {
+    const [name, color] = parseNameAndColor(args)
+    if (!name) {
+        throw new Error("Tab group name is required")
+    }
     if (!hasNativeTabGroups()) {
         throw new Error("Native tab groups API not available. Requires Firefox 137+.")
     }
@@ -4203,7 +4261,8 @@ export async function tgroupcollect(name: string, color?: string) {
  *
  */
 //#background
-export async function tgroupcollapse(name?: string) {
+export async function tgroupcollapse(...nameParts: string[]) {
+    const name = nameParts.length > 0 ? nameParts.join(" ") : undefined
     if (!hasNativeTabGroups()) {
         throw new Error("Collapsing tab groups requires native tab groups (Firefox 137+).")
     }
@@ -4217,7 +4276,8 @@ export async function tgroupcollapse(name?: string) {
  *
  */
 //#background
-export async function tgroupexpand(name?: string) {
+export async function tgroupexpand(...nameParts: string[]) {
+    const name = nameParts.length > 0 ? nameParts.join(" ") : undefined
     if (!hasNativeTabGroups()) {
         throw new Error("Expanding tab groups requires native tab groups (Firefox 137+).")
     }
@@ -4231,7 +4291,8 @@ export async function tgroupexpand(name?: string) {
  *
  */
 //#background
-export async function tgrouptoggle(name?: string) {
+export async function tgrouptoggle(...nameParts: string[]) {
+    const name = nameParts.length > 0 ? nameParts.join(" ") : undefined
     if (!hasNativeTabGroups()) {
         throw new Error("Toggling tab groups requires native tab groups (Firefox 137+).")
     }
@@ -4288,7 +4349,11 @@ export async function tgroupprev() {
  *
  */
 //#background
-export async function tgroupmovegroup(name: string) {
+export async function tgroupmovegroup(...nameParts: string[]) {
+    const name = nameParts.join(" ")
+    if (!name) {
+        throw new Error("Target tab group name is required")
+    }
     if (!hasNativeTabGroups()) {
         throw new Error("Moving tab groups requires native tab groups (Firefox 137+).")
     }
@@ -4806,8 +4871,10 @@ export async function tab_helper(interactive: boolean, anyWindow: boolean, ...ke
             const current = await activeTab()
             if (current.groupId !== undefined && current.groupId !== -1) {
                 const tabs = (await getSortedTabs()).filter(tab => tab.groupId === current.groupId)
-                const wrappedIndex = (index - 1).mod(tabs.length) + 1
-                return tabSetActive(tabs[wrappedIndex - 1].id)
+                if (tabs.length > 0) {
+                    const wrappedIndex = (index - 1).mod(tabs.length) + 1
+                    return tabSetActive(tabs[wrappedIndex - 1].id)
+                }
             }
         }
 
