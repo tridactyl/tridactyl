@@ -5608,6 +5608,7 @@ const KILL_STACK: Element[] = []
  *
  * - -q* quick (or rapid) hints mode. Stay in hint mode until you press `<Esc>`, e.g. `:hint -qb` to open multiple hints in the background or `:hint -qW excmd` to execute excmd once for each hint. This will return an array containing all elements or the result of executed functions (e.g. `hint -qpipe a href` will return an array of links).
  *     - For example, use `bind ;jg hint -Jc .rc > .r > a` on google.com to generate hints only for clickable search results of a given query
+ * - -R refresh hints when the page's DOM changes. Implies `-q`.
  * - -! execute all hints without waiting for a selection
  *     - For example, `hint -!bf Comments` opens in background tabs all visible links whose text matches `Comments`
  *
@@ -5846,7 +5847,7 @@ export async function hint(...args: string[]): Promise<any> {
             resolve(results)
         } else {
             // Perform hinting
-            hinting.hintPage(hintables, action, resolve, reject, config.rapid)
+            hinting.hintPage(hintables, action, resolve, reject, config.rapid, config.refresh ? () => config.hintables() : undefined)
         }
     }).then(value => {
         // Fix #1374 for all types of yanks: join returned results
