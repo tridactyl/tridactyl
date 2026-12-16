@@ -410,6 +410,18 @@ class HintState {
 export let modeState: HintState
 let refreshObserver: MutationObserver | undefined
 let refreshTimer: number | undefined
+let refreshPending = false
+let wakeRefresh: (() => void) | undefined
+
+function isOwnClassMutation(m: MutationRecord): boolean {
+    if (m.type !== "attributes" || m.attributeName !== "class") return false
+    const before = (m.oldValue || "").split(/\s+/).filter(Boolean)
+    const after = Array.from((m.target as Element).classList || [])
+    return before
+        .filter(c => !after.includes(c))
+        .concat(after.filter(c => !before.includes(c)))
+        .every(c => c === "TridactylHintElem" || c === "TridactylHintActive")
+}
 
 interface Hintables {
     elements: Element[]
@@ -585,8 +597,17 @@ export function hintPage(
 
     if (rapid && refresh) {
         const rebuild = async () => {
+            if (state.filter) {
+                refreshPending = true
+                return
+            }
+            refreshPending = false
             const hintables = await refresh().catch(e => logger.error(e))
-            if (!hintables || state.filter || modeState !== state) return
+            if (!hintables || modeState !== state) return
+            if (state.filter) {
+                refreshPending = true
+                return
+            }
             state.hints.forEach(h => (h.hidden = true))
             for (const h of [state.hintHost, state.highlightHost, state.outlineHost]) h?.replaceChildren()
             state.hints.length = 0
@@ -597,13 +618,27 @@ export function hintPage(
             state.focusedHint.focused = true
             state.deOverlap()
         }
+        wakeRefresh = () => {
+            if (!refreshPending || state.filter) return
+            clearTimeout(refreshTimer)
+            refreshTimer = setTimeout(rebuild, 100)
+        }
         refreshObserver = new MutationObserver(ms => {
-            if (!state.filter && ms.some(m => !state.hud.contains(m.target))) {
-                clearTimeout(refreshTimer)
-                refreshTimer = setTimeout(rebuild, 100)
+            if (
+                ms.some(
+                    m => !state.hud.contains(m.target) && !isOwnClassMutation(m),
+                )
+            ) {
+                refreshPending = true
+                wakeRefresh()
             }
         })
-        refreshObserver.observe(document.documentElement, { childList: true, subtree: true })
+        refreshObserver.observe(document.documentElement, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeOldValue: true,
+        })
     }
 }
 
@@ -1285,6 +1320,8 @@ function filterHintsVimperator(query: string, reflow = false) {
 function cleanup() {
     refreshObserver?.disconnect()
     clearTimeout(refreshTimer)
+    refreshPending = false
+    wakeRefresh = undefined
     const state = modeState
     modeState = undefined
     if (state) state.cleanUpHints()
@@ -1307,6 +1344,7 @@ function popKey() {
     modeState.filter = modeState.filter.slice(0, -1)
     modeState.filterFunc(modeState.filter)
     contentState.suffix = modeState?.filter || ""
+    wakeRefresh?.()
 }
 
 /** Add key to filtstr and filter */
@@ -1512,6 +1550,7 @@ function selectFocusedHint(delay = false) {
     const selectFocusedHintInternal = () => {
         modeState.filter = ""
         contentState.suffix = ""
+        wakeRefresh?.()
         modeState.hints.forEach(h => {
             h.restoreName()
             h.hidden = false
