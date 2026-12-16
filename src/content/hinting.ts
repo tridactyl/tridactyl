@@ -361,6 +361,7 @@ class HintState {
         const prevIndex = this.hints.indexOf(
             this.selectedHints[this.selectedHints.length - 2],
         )
+        if (lastIndex < 0 || prevIndex < 0) return
         const distance = lastIndex - prevIndex
 
         if (distance > 0) {
@@ -410,6 +411,7 @@ class HintState {
 
 /** @hidden*/
 export let modeState: HintState
+let stopRefresh: (() => void) | undefined
 
 interface Hintables {
     elements: Element[]
@@ -490,12 +492,20 @@ export function hintPage(
     resolve: (x?) => void = () => {}, // eslint-disable-line @typescript-eslint/no-empty-function
     reject: (x?) => void = () => {}, // eslint-disable-line @typescript-eslint/no-empty-function
     rapid = false,
+    refresh?: () => Promise<Hintables[]>,
 ) {
     reset() // Tidy up in case any previous hinting wasn't exited cleanly
     const buildHints: HintBuilder = defaultHintBuilder()
     const filterHints: HintFilter = defaultHintFilter()
     contentState.mode = "hint"
     modeState = new HintState(filterHints, resolve, reject, rapid)
+    const state = modeState
+    const onRapidSelect = (hint: Hint) => {
+        hint.result = onSelect(hint.target)
+        state.selectedHints.push(hint)
+        if (state.selectedHints.length > 1 && config.get("hintshift") === "true") state.shiftHints()
+        removeFilteredCharClass(state)
+    }
 
     if (!rapid) {
         buildHints(hintableElements, hint => {
@@ -506,18 +516,7 @@ export function hintPage(
             if (modeState === state) reset()
         })
     } else {
-        buildHints(hintableElements, hint => {
-            const state = modeState
-            hint.result = onSelect(hint.target)
-            state.selectedHints.push(hint)
-            if (
-                state.selectedHints.length > 1 &&
-                config.get("hintshift") === "true"
-            ) {
-                state.shiftHints()
-            }
-            removeFilteredCharClass(state)
-        })
+        buildHints(hintableElements, onRapidSelect)
     }
 
     if (!modeState.hints.length) {
@@ -585,6 +584,33 @@ export function hintPage(
     modeState.deOverlap()
     window.removeEventListener("scroll", updateHudOffset)
     window.addEventListener("scroll", updateHudOffset)
+
+    if (rapid && refresh) {
+        let timer: number | undefined
+        const rebuild = async () => {
+            const hintables = await refresh().catch(e => logger.error(e))
+            if (!hintables || modeState !== state || state.filter) return
+            state.hints.forEach(h => (h.hidden = true))
+            for (const h of [state.hintHost, state.highlightHost, state.outlineHost]) h?.replaceChildren()
+            state.hints.length = 0
+            buildHints(hintables, onRapidSelect)
+            if (!state.hints.length) return reset()
+            state.hints.forEach(h => (h.hidden = false))
+            state.focusedHint = state.hints[0]
+            state.focusedHint.focused = true
+            state.deOverlap()
+        }
+        const observer = new MutationObserver(ms => {
+            if (state.filter || !ms.some(m => !state.hud.contains(m.target))) return
+            clearTimeout(timer)
+            timer = setTimeout(rebuild, 100)
+        })
+        observer.observe(document.documentElement, { childList: true, subtree: true })
+        stopRefresh = () => {
+            observer.disconnect()
+            clearTimeout(timer)
+        }
+    }
 }
 
 /** @hidden */
@@ -1263,6 +1289,8 @@ function filterHintsVimperator(query: string, reflow = false) {
  * Remove all hints, reset STATE.
  **/
 function cleanup() {
+    stopRefresh?.()
+    stopRefresh = undefined
     const state = modeState
     modeState = undefined
     if (state) state.cleanUpHints()
