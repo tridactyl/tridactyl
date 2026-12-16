@@ -355,12 +355,10 @@ class HintState {
 
         // To do this, compute the number of hints between the last selected
         // hint and the hint selected before it
-        const lastIndex = this.hints.indexOf(
-            this.selectedHints[this.selectedHints.length - 1],
-        )
-        const prevIndex = this.hints.indexOf(
-            this.selectedHints[this.selectedHints.length - 2],
-        )
+        const selected = this.selectedHints.filter(h => this.hints.includes(h))
+        if (selected.length < 2) return
+        const lastIndex = this.hints.indexOf(selected[selected.length - 1])
+        const prevIndex = this.hints.indexOf(selected[selected.length - 2])
         const distance = lastIndex - prevIndex
 
         if (distance > 0) {
@@ -410,6 +408,8 @@ class HintState {
 
 /** @hidden*/
 export let modeState: HintState
+let refreshObserver: MutationObserver | undefined
+let refreshTimer: number | undefined
 
 interface Hintables {
     elements: Element[]
@@ -490,12 +490,20 @@ export function hintPage(
     resolve: (x?) => void = () => {}, // eslint-disable-line @typescript-eslint/no-empty-function
     reject: (x?) => void = () => {}, // eslint-disable-line @typescript-eslint/no-empty-function
     rapid = false,
+    refresh?: () => Promise<Hintables[]>,
 ) {
     reset() // Tidy up in case any previous hinting wasn't exited cleanly
     const buildHints: HintBuilder = defaultHintBuilder()
     const filterHints: HintFilter = defaultHintFilter()
     contentState.mode = "hint"
     modeState = new HintState(filterHints, resolve, reject, rapid)
+    const state = modeState
+    const onRapidSelect = (hint: Hint) => {
+        hint.result = onSelect(hint.target)
+        state.selectedHints.push(hint)
+        if (state.selectedHints.length > 1 && config.get("hintshift") === "true") state.shiftHints()
+        removeFilteredCharClass(state)
+    }
 
     if (!rapid) {
         buildHints(hintableElements, hint => {
@@ -506,18 +514,7 @@ export function hintPage(
             if (modeState === state) reset()
         })
     } else {
-        buildHints(hintableElements, hint => {
-            const state = modeState
-            hint.result = onSelect(hint.target)
-            state.selectedHints.push(hint)
-            if (
-                state.selectedHints.length > 1 &&
-                config.get("hintshift") === "true"
-            ) {
-                state.shiftHints()
-            }
-            removeFilteredCharClass(state)
-        })
+        buildHints(hintableElements, onRapidSelect)
     }
 
     if (!modeState.hints.length) {
@@ -585,6 +582,29 @@ export function hintPage(
     modeState.deOverlap()
     window.removeEventListener("scroll", updateHudOffset)
     window.addEventListener("scroll", updateHudOffset)
+
+    if (rapid && refresh) {
+        const rebuild = async () => {
+            const hintables = await refresh().catch(e => logger.error(e))
+            if (!hintables || state.filter || modeState !== state) return
+            state.hints.forEach(h => (h.hidden = true))
+            for (const h of [state.hintHost, state.highlightHost, state.outlineHost]) h?.replaceChildren()
+            state.hints.length = 0
+            buildHints(hintables, onRapidSelect)
+            if (!state.hints.length) return reset()
+            state.hints.forEach(h => (h.hidden = false))
+            state.focusedHint = state.hints[0]
+            state.focusedHint.focused = true
+            state.deOverlap()
+        }
+        refreshObserver = new MutationObserver(ms => {
+            if (!state.filter && ms.some(m => !state.hud.contains(m.target))) {
+                clearTimeout(refreshTimer)
+                refreshTimer = setTimeout(rebuild, 100)
+            }
+        })
+        refreshObserver.observe(document.documentElement, { childList: true, subtree: true })
+    }
 }
 
 /** @hidden */
@@ -1263,6 +1283,8 @@ function filterHintsVimperator(query: string, reflow = false) {
  * Remove all hints, reset STATE.
  **/
 function cleanup() {
+    refreshObserver?.disconnect()
+    clearTimeout(refreshTimer)
     const state = modeState
     modeState = undefined
     if (state) state.cleanUpHints()
