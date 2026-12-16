@@ -107,41 +107,38 @@ export class TabGroupCompletionSource extends TabCompletionSource {
             browserBg.tabs.query({ windowId }),
         ])
         const groups = nativeGroups.filter(g => g.title)
-        const titleById = new Map<number, string>()
-        const tabsByTitle = new Map<string, browser.tabs.Tab[]>()
+        const tabsById = new Map<number, browser.tabs.Tab[]>()
         for (const group of groups) {
-            titleById.set(group.id, group.title)
-            tabsByTitle.set(group.title, [])
+            tabsById.set(group.id, [])
         }
         let activeGroupId: number | undefined
         for (const tab of tabs) {
-            const title = titleById.get(tab.groupId)
-            if (title !== undefined) tabsByTitle.get(title).push(tab)
+            const bucket = tabsById.get(tab.groupId)
+            if (bucket !== undefined) bucket.push(tab)
             if (tab.active) activeGroupId = tab.groupId
         }
-        const currentGroup = titleById.get(activeGroupId)
         // Most recently used group other than the current one, mirroring
         // windowLastTgroup() without its per-group queries.
-        let alternateGroup: string | undefined
-        let alternateLastAccessed = 0
-        for (const [title, groupTabs] of tabsByTitle) {
-            if (title === currentGroup || groupTabs.length === 0) continue
+        let alternateGroupId: number | undefined
+        let alternateLastAccessed = -1
+        for (const [groupId, groupTabs] of tabsById) {
+            if (groupId === activeGroupId || groupTabs.length === 0) continue
             const lastAccessed = Math.max(
                 ...groupTabs.map(t => t.lastAccessed || 0),
             )
             if (lastAccessed > alternateLastAccessed) {
                 alternateLastAccessed = lastAccessed
-                alternateGroup = title
+                alternateGroupId = groupId
             }
         }
         return groups.map(group => {
-            const groupTabs = tabsByTitle.get(group.title)
+            const groupTabs = tabsById.get(group.id)
             groupTabs.sort((a, b) => b.lastAccessed - a.lastAccessed)
             const o = new TabGroupCompletionOption(
                 group.title,
                 groupTabs.length,
-                group.title === currentGroup,
-                group.title === alternateGroup,
+                group.id === activeGroupId,
+                group.id === alternateGroupId,
                 groupTabs.some(t => t.audible),
                 groupTabs.map(t => t.url),
             )

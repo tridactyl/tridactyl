@@ -127,6 +127,13 @@ browser.tabs.onUpdated.addListener(
     },
 )
 browser.tabs.onActivated.addListener(tabChangeListener("tab_activated"))
+if (browser.tabGroups) {
+    const groupChangeListener = tabChangeListener("tab_group_changed")
+    browser.tabGroups.onCreated?.addListener(groupChangeListener)
+    browser.tabGroups.onUpdated?.addListener(groupChangeListener)
+    browser.tabGroups.onRemoved?.addListener(groupChangeListener)
+    browser.tabGroups.onMoved?.addListener(groupChangeListener)
+}
 
 // Update on navigation too (but remember that sometimes people open tabs in the background :) )
 browser.webNavigation.onDOMContentLoaded.addListener(() => {
