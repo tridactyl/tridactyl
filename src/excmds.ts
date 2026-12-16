@@ -3158,10 +3158,11 @@ async function idFromIndex(index?: number | "%" | "#" | string): Promise<number>
  */
 //#background_helper
 async function tabFromIndex(index?: number | "%" | "#" | string): Promise<browser.tabs.Tab> {
-    if (index === "#") {
+    const symbols = config.get("completions", "Tab", "statussymbols")
+    if (index === "#" || index === symbols.alternate) {
         // Support magic previous/current tab syntax everywhere
         return prevActiveTab()
-    } else if (index !== undefined && index !== "%") {
+    } else if (index !== undefined && index !== "%" && index !== symbols.current) {
         const tabs = await getSortedTabs()
         index = Number(index)
         index = (index - 1).mod(tabs.length) + 1
@@ -4447,7 +4448,7 @@ export async function yankimage(url: string): Promise<void> {
  *
  * A string following the following format: "[0-9]+.[0-9]+" means the first number being the index of the window that should be selected and the second one being the index of the tab within that window. [[taball]] has completions for this format.
  *
- * "%" denotes the current tab and "#" denotes the tab that was last accessed in this window.  "P", "A", "M" and "D" indicate tab status (i.e. a pinned, audible, muted or discarded tab).  Use `:set completions.Tab.statusstylepretty true` to display unicode characters instead.  "P","A","M","D" can be used to filter by tab status in either setting.
+ * "%" denotes the current tab and "#" denotes the tab that was last accessed in this window; use `:set completions.Tab.statussymbols.current` (or `.alternate`) to change these symbols.  "P", "A", "M" and "D" indicate tab status (i.e. a pinned, audible, muted or discarded tab).  Use `:set completions.Tab.statusstylepretty true` to display unicode characters instead.  "P","A","M","D" can be used to filter by tab status in either setting.
  *
  * A non integer string means to search the URL and title for matches, in this window if called from tab, all windows if called from taball. Title matches can contain '*' as a wildcard.
  */
@@ -4503,7 +4504,7 @@ export async function tabrename(index: string, ...name: string[]) {
 export async function tab_helper(interactive: boolean, anyWindow: boolean, ...key: string[]) {
     const id = key.join(" ")
     if (Number.isInteger(Number(id))) return tabIndexSetActive(Number(id))
-    if (id === "#") return tabIndexSetActive(id)
+    if (id === "#" || id === config.get("completions", "Tab", "statussymbols", "alternate")) return tabIndexSetActive(id)
 
     if (id !== null && id !== undefined && !/\d+\.\d+/.exec(id)) {
         let defaultQuery = {}

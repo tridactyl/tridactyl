@@ -1,6 +1,7 @@
 import { browserBg } from "@src/lib/webext"
 import * as Completions from "@src/completions"
 import * as Messaging from "@src/lib/messaging"
+import * as config from "@src/lib/config"
 
 class WindowCompletionOption
     extends Completions.CompletionOptionHTML
@@ -20,7 +21,9 @@ class WindowCompletionOption
                 : ""}"
         >
             <td class="privatewindow"></td>
-            <td class="prefix">${win.focused ? "%" : ""}</td>
+            <td class="prefix">${win.focused
+                ? config.get("completions", "Tab", "statussymbols", "current")
+                : ""}</td>
             <td class="id">${win.id}</td>
             <td class="title">${win.title}</td>
             <td class="tabcount">

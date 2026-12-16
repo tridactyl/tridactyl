@@ -22,12 +22,13 @@ class TabGroupCompletionOption
     ) {
         super()
         this.value = group
+        const symbols = config.get("completions", "Tab", "statussymbols")
         let preplain = ""
         if (current) {
-            preplain += "%"
+            preplain += symbols.current
         }
         if (alternate) {
-            preplain += "#"
+            preplain += symbols.alternate
         }
         let pre = preplain
         if (audible) {
