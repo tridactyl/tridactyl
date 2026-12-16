@@ -412,6 +412,25 @@ let refreshObserver: MutationObserver | undefined
 let refreshTimer: number | undefined
 let refreshPending = false
 let wakeRefresh: (() => void) | undefined
+let refreshAbort: AbortController | undefined
+
+function getRefreshRoots(): (Document | ShadowRoot)[] {
+    const roots: (Document | ShadowRoot)[] = [document]
+    for (const frame of DOM.getAllDocumentFrames()) {
+        try {
+            if (frame.contentDocument) roots.push(frame.contentDocument)
+        } catch {}
+    }
+    for (const root of roots) {
+        try {
+            for (const el of root.querySelectorAll("*")) {
+                const shadow = (el as HTMLElement).openOrClosedShadowRoot
+                if (shadow) roots.push(shadow)
+            }
+        } catch {}
+    }
+    return roots
+}
 
 function isOwnClassMutation(m: MutationRecord): boolean {
     if (m.type !== "attributes" || m.attributeName !== "class") return false
@@ -440,13 +459,21 @@ interface Hintables {
   `for (await e of tri.hinting_content.hintElements(..., {rapid: true}){tri.dom.simulateClick(e)})`
 
   @param elements a iterator yield html elements
-  @param option a option object. The `option.rapid` specify whether hint in rapid mode. Default value is false. The `option.callback` is executed when a hint is selected if specified. The default callback is a no-op.
+  @param option a option object. The `option.rapid` specify whether hint in rapid mode. Default value is false. The `option.callback` is executed when a hint is selected if specified. The default callback is a no-op. In rapid mode, `option.refresh` may be a function returning fresh elements to re-hint when the DOM changes.
 
   @returns promise resolve to the selected element, or a async iterator in rapid mode.
  */
 export function hintElements(elements: Element[], option = {}) {
     const hintable = toHintablesArray(Array.from(elements))
     const rapid = option["rapid"] ?? false
+    const refresh = option["refresh"]
+    const refreshHintables =
+        typeof refresh === "function"
+            ? async () =>
+                  toHintablesArray(
+                      Array.from(await refresh()) as Element[] | Hintables[],
+                  )
+            : undefined
     const callback = typeof option["callback"] === "function" ?
         option["callback"] : x => x
     if (!rapid) {
@@ -476,7 +503,7 @@ export function hintElements(elements: Element[], option = {}) {
         }
         const result = wrap()
         hintPage(hintable, hintCallback,
-            endDefer.resolve, endDefer.reject, rapid)
+            endDefer.resolve, endDefer.reject, rapid, refreshHintables)
         return result
     }
     function deferCreate() {
@@ -617,6 +644,7 @@ export function hintPage(
             state.focusedHint = state.hints[0]
             state.focusedHint.focused = true
             state.deOverlap()
+            observeRefreshRoots()
         }
         wakeRefresh = () => {
             if (!refreshPending || state.filter) return
@@ -633,12 +661,23 @@ export function hintPage(
                 wakeRefresh()
             }
         })
-        refreshObserver.observe(document.documentElement, {
+        const options: MutationObserverInit = {
             childList: true,
             subtree: true,
             attributes: true,
             attributeOldValue: true,
-        })
+        }
+        const abort = new AbortController()
+        refreshAbort = abort
+        const observeRefreshRoots = () => {
+            for (const root of getRefreshRoots())
+                refreshObserver.observe(root, options)
+            for (const frame of DOM.getAllDocumentFrames())
+                frame.addEventListener("load", observeRefreshRoots, {
+                    signal: abort.signal,
+                })
+        }
+        observeRefreshRoots()
     }
 }
 
@@ -1319,6 +1358,8 @@ function filterHintsVimperator(query: string, reflow = false) {
  **/
 function cleanup() {
     refreshObserver?.disconnect()
+    refreshAbort?.abort()
+    refreshAbort = undefined
     clearTimeout(refreshTimer)
     refreshPending = false
     wakeRefresh = undefined
