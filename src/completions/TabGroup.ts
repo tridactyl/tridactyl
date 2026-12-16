@@ -1,8 +1,8 @@
 import * as Completions from "@src/completions"
 import * as config from "@src/lib/config"
-import { activeWindowId, browserBg } from "@src/lib/webext"
 import {
     hasNativeTabGroups,
+    nativeGroupState,
     tgroups,
     windowTgroup,
     windowLastTgroup,
@@ -92,7 +92,12 @@ export class TabGroupCompletionSource extends TabCompletionSource {
     }
 
     setStateFromScore(scoredOpts: Completions.ScoredOption[]) {
-        super.setStateFromScore(scoredOpts, this.shouldSetStateFromScore)
+        const [, query] = this.splitOnPrefix(this.lastExstr)
+        // Autoselecting a title would lose the alternate group's identity.
+        super.setStateFromScore(
+            scoredOpts,
+            this.shouldSetStateFromScore && query?.trim() !== "#",
+        )
     }
 
     protected refreshForTabChanges() {
@@ -101,47 +106,37 @@ export class TabGroupCompletionSource extends TabCompletionSource {
 
     /** Native snapshot: two Firefox queries, everything else local. */
     private async fillNativeOptions() {
-        const windowId = await activeWindowId()
-        const [nativeGroups, tabs] = await Promise.all([
-            browserBg.tabGroups.query({ windowId }),
-            browserBg.tabs.query({ windowId }),
-        ])
-        const groups = nativeGroups.filter(g => g.title)
+        const {
+            groups: nativeGroups,
+            tabs,
+            current,
+            alternate,
+        } = await nativeGroupState()
+        const groups = nativeGroups.filter(g => g.title && g.title !== "#")
         const tabsById = new Map<number, browser.tabs.Tab[]>()
+        const titles = new Set<string>()
+        const ambiguous = new Set<string>()
         for (const group of groups) {
+            if (titles.has(group.title)) ambiguous.add(group.title)
+            titles.add(group.title)
             tabsById.set(group.id, [])
         }
-        let activeGroupId: number | undefined
-        for (const tab of tabs) {
-            const bucket = tabsById.get(tab.groupId)
-            if (bucket !== undefined) bucket.push(tab)
-            if (tab.active) activeGroupId = tab.groupId
-        }
-        // Most recently used group other than the current one, mirroring
-        // windowLastTgroup() without its per-group queries.
-        let alternateGroupId: number | undefined
-        let alternateLastAccessed = -1
-        for (const [groupId, groupTabs] of tabsById) {
-            if (groupId === activeGroupId || groupTabs.length === 0) continue
-            const lastAccessed = Math.max(
-                ...groupTabs.map(t => t.lastAccessed || 0),
-            )
-            if (lastAccessed > alternateLastAccessed) {
-                alternateLastAccessed = lastAccessed
-                alternateGroupId = groupId
-            }
-        }
+        for (const tab of tabs) tabsById.get(tab.groupId)?.push(tab)
         return groups.map(group => {
             const groupTabs = tabsById.get(group.id)
             groupTabs.sort((a, b) => b.lastAccessed - a.lastAccessed)
             const o = new TabGroupCompletionOption(
                 group.title,
                 groupTabs.length,
-                group.id === activeGroupId,
-                group.id === alternateGroupId,
+                group.id === current?.id,
+                group.id === alternate?.id,
                 groupTabs.some(t => t.audible),
                 groupTabs.map(t => t.url),
             )
+            if (ambiguous.has(group.title)) {
+                o.html.querySelector(".title").textContent =
+                    group.title + " (ambiguous)"
+            }
             o.state = "normal"
             return o
         })

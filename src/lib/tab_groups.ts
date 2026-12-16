@@ -22,15 +22,8 @@ export const NATIVE_TAB_GROUP_COLORS = [
 
 export type TabGroupColor = (typeof NATIVE_TAB_GROUP_COLORS)[number]
 
-let nativeTabGroupsAvailable: boolean | undefined
-
 export function hasNativeTabGroups(): boolean {
-    if (nativeTabGroupsAvailable === undefined) {
-        nativeTabGroupsAvailable =
-            browserBg.tabs?.group !== undefined &&
-            browserBg.tabGroups !== undefined
-    }
-    return nativeTabGroupsAvailable
+    return browserBg.tabs?.group !== undefined && browserBg.tabGroups !== undefined
 }
 
 export function normalizeColor(
@@ -38,34 +31,42 @@ export function normalizeColor(
 ): TabGroupColor | undefined {
     if (!color) return undefined
     const normalized = color.toLowerCase().trim()
-    if (NATIVE_TAB_GROUP_COLORS.includes(normalized as TabGroupColor)) {
-        return normalized as TabGroupColor
-    }
-    const aliases: Record<string, TabGroupColor> = {
-        grey: "grey",
-        gray: "grey",
-    }
-    return aliases[normalized]
+    if (normalized === "gray") return "grey"
+    return NATIVE_TAB_GROUP_COLORS.find(candidate => candidate === normalized)
 }
 
-async function getGroupIdFromName(
-    name: string,
-    windowId?: number,
-): Promise<number | undefined> {
-    if (!hasNativeTabGroups()) {
-        return undefined
+export function nativeGroupNamed(groups: browser.tabGroups.TabGroup[], name: string) {
+    const matches = groups.filter(group => group.title === name)
+    if (matches.length > 1) {
+        throw new Error(`Ambiguous tab group "${name}". Rename one of the groups first.`)
     }
-    if (windowId === undefined) {
-        windowId = await activeWindowId()
+    return matches[0]
+}
+
+async function getGroupIdFromName(name: string, windowId: number) {
+    const groups = await browserBg.tabGroups.query({ windowId })
+    return nativeGroupNamed(groups, name)?.id
+}
+
+export async function nativeGroupState(id?: number) {
+    const windowId = id ?? (await activeWindowId())
+    const [groups, tabs] = await Promise.all([
+        browserBg.tabGroups.query({ windowId }),
+        browserBg.tabs.query({ windowId }),
+    ])
+    const active = tabs.find(tab => tab.active)
+    const byId = new Map(groups.map(group => [group.id, group]))
+    const current = byId.get(active?.groupId)
+    let alternate: browser.tabGroups.TabGroup | undefined
+    let lastAccessed = -1
+    for (const tab of tabs) {
+        const group = byId.get(tab.groupId)
+        if (group && group !== current && (tab.lastAccessed ?? 0) > lastAccessed) {
+            alternate = group
+            lastAccessed = tab.lastAccessed ?? 0
+        }
     }
-    try {
-        const groups = await browserBg.tabGroups.query({ windowId })
-        const group = groups.find(g => g.title === name)
-        return group?.id
-    } catch (e) {
-        logger.warning(`Failed to query tab groups: ${e}`)
-        return undefined
-    }
+    return { windowId, groups, tabs, active, current, alternate }
 }
 
 /** Activate a native group: expand it and focus its most recently used tab. */
@@ -75,66 +76,33 @@ export async function activateNativeGroup(
 ): Promise<void> {
     await browserBg.tabGroups.update(groupId, { collapsed: false })
     const tabs = await browserBg.tabs.query({ windowId, groupId })
-    if (tabs.length > 0) {
-        tabs.sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))
-        await browserBg.tabs.update(tabs[0].id, { active: true })
-    }
+    if (!tabs.length) throw new Error("Tab group no longer exists")
+    tabs.sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))
+    await browserBg.tabs.update(tabs[0].id, { active: true })
 }
 
-/** Groups in the window ordered by position in the tab strip. */
-export async function orderedNativeGroups(
-    windowId?: number,
-): Promise<browser.tabGroups.TabGroup[]> {
-    if (windowId === undefined) {
-        windowId = await activeWindowId()
-    }
-    const [groups, tabs] = await Promise.all([
-        browserBg.tabGroups.query({ windowId }),
-        browserBg.tabs.query({ windowId }),
-    ])
+/** Cycle in tab-strip order, starting at either end from an ungrouped tab. */
+export async function cycleNativeGroup(direction: 1 | -1): Promise<string> {
+    const { windowId, groups, tabs, current } = await nativeGroupState()
     const firstIndex = new Map<number, number>()
     for (const tab of tabs) {
-        if (tab.groupId !== undefined && tab.groupId !== -1) {
-            const prev = firstIndex.get(tab.groupId)
-            if (prev === undefined || tab.index < prev) {
-                firstIndex.set(tab.groupId, tab.index)
-            }
-        }
+        const previous = firstIndex.get(tab.groupId) ?? Infinity
+        firstIndex.set(tab.groupId, Math.min(previous, tab.index))
     }
-    return groups.sort(
-        (a, b) =>
-            (firstIndex.get(a.id) ?? Number.MAX_SAFE_INTEGER) -
-            (firstIndex.get(b.id) ?? Number.MAX_SAFE_INTEGER),
-    )
-}
+    const ordered = groups
+        .filter(group => firstIndex.has(group.id))
+        .sort((a, b) => firstIndex.get(a.id) - firstIndex.get(b.id))
+    if (!ordered.length) throw new Error("No tab groups exist")
 
-/** @hidden Reset cached native feature detection (for unit tests). */
-export function _resetNativeTabGroupsCache(): void {
-    nativeTabGroupsAvailable = undefined
-}
-
-/** Cycle to the next/previous native group with wraparound. */
-export async function cycleNativeGroup(
-    direction: 1 | -1,
-): Promise<string | undefined> {
-    const windowId = await activeWindowId()
-    const [ordered, activeTabs] = await Promise.all([
-        orderedNativeGroups(windowId),
-        browserBg.tabs.query({ windowId, active: true }),
-    ])
-    if (ordered.length === 0) return undefined
-    const activeGroupId = activeTabs[0]?.groupId
-    let idx =
-        activeGroupId !== undefined && activeGroupId !== -1
-            ? ordered.findIndex(g => g.id === activeGroupId)
-            : -1
-    if (idx === -1) {
-        idx = direction === 1 ? -1 : 0
-    }
-    const next =
-        ordered[(idx + direction + ordered.length) % ordered.length]
+    const index = current ? ordered.indexOf(current) : direction === 1 ? -1 : 0
+    const next = ordered[(index + direction + ordered.length) % ordered.length]
     await activateNativeGroup(next.id, windowId)
-    return next.title
+    return next.title ?? ""
+}
+
+async function nativeGroupForTab(tab: browser.tabs.Tab | undefined) {
+    if (tab?.groupId === undefined || tab.groupId === -1) return undefined
+    return browserBg.tabGroups.get(tab.groupId)
 }
 
 /** Collapse, expand or toggle a native group (default: current group). */
@@ -142,58 +110,34 @@ export async function setNativeGroupCollapsed(
     name: string | undefined,
     collapsed: boolean | "toggle",
 ): Promise<string> {
+    if (!hasNativeTabGroups()) {
+        throw new Error("Changing group visibility requires native tab groups (Firefox 137+).")
+    }
     const windowId = await activeWindowId()
-    let groupId: number | undefined
-    let targetTitle: string
-    if (name !== undefined && name !== "") {
-        groupId = await getGroupIdFromName(name, windowId)
-        if (groupId === undefined) {
-            throw new Error(`No tab group named "${name}"`)
-        }
-        targetTitle = name
+    let group: browser.tabGroups.TabGroup
+    if (name) {
+        group = nativeGroupNamed(await browserBg.tabGroups.query({ windowId }), name)
+        if (!group) throw new Error(`No tab group named "${name}"`)
     } else {
-        const activeTabs = await browserBg.tabs.query({ windowId, active: true })
-        const activeGroupId = activeTabs[0]?.groupId
-        if (activeGroupId === undefined || activeGroupId === -1) {
-            throw new Error(
-                "No tab group specified and current tab is not in a group",
-            )
+        const [active] = await browserBg.tabs.query({ windowId, active: true })
+        group = await nativeGroupForTab(active)
+        if (!group) {
+            throw new Error("No tab group specified and current tab is not in a group")
         }
-        groupId = activeGroupId
-        const group = await browserBg.tabGroups.get(groupId)
-        targetTitle = group.title ?? ""
-        if (collapsed === "toggle") {
-            collapsed = !group.collapsed
-        }
-        await browserBg.tabGroups.update(groupId, { collapsed })
-        return targetTitle
     }
-    if (collapsed === "toggle") {
-        const group = await browserBg.tabGroups.get(groupId)
-        collapsed = !group.collapsed
-    }
-    await browserBg.tabGroups.update(groupId, { collapsed })
-    return targetTitle
+    await browserBg.tabGroups.update(group.id, {
+        collapsed: collapsed === "toggle" ? !group.collapsed : collapsed,
+    })
+    return group.title ?? ""
 }
 
 /** Move the current native group immediately before the target group in the tab strip. */
-export async function moveNativeGroup(
-    targetName: string,
-): Promise<string> {
-    const windowId = await activeWindowId()
-    const [groups, tabs] = await Promise.all([
-        browserBg.tabGroups.query({ windowId }),
-        browserBg.tabs.query({ windowId }),
-    ])
-    const active = tabs.find(t => t.active)
-    if (!active || active.groupId === undefined || active.groupId === -1) {
-        throw new Error("Current tab is not in a tab group")
-    }
-    const currentGroup = groups.find(g => g.id === active.groupId)
+export async function moveNativeGroup(targetName: string): Promise<string> {
+    const { windowId, groups, tabs, current: currentGroup } = await nativeGroupState()
     if (!currentGroup) {
         throw new Error("Current tab is not in a tab group")
     }
-    const targetGroup = groups.find(g => g.title === targetName)
+    const targetGroup = nativeGroupNamed(groups, targetName)
     if (!targetGroup) {
         throw new Error(`No tab group named "${targetName}"`)
     }
@@ -287,18 +231,8 @@ export async function windowTgroup(id?: number) {
     if (hasNativeTabGroups()) {
         const windowId = id ?? (await activeWindowId())
         try {
-            const activeTab = await browserBg.tabs.query({
-                windowId,
-                active: true,
-            })
-            if (!activeTab.length) return undefined
-            const tab = activeTab[0]
-            if (tab.groupId === -1) return undefined
-            const groups = await browserBg.tabGroups.query({
-                windowId,
-            })
-            const group = groups.find(g => g.id === tab.groupId)
-            return group?.title
+            const [active] = await browserBg.tabs.query({ windowId, active: true })
+            return (await nativeGroupForTab(active))?.title
         } catch (e) {
             logger.warning(`Failed to get active tab group: ${e}`)
         }
@@ -360,35 +294,7 @@ export async function setWindowTgroup(name: string, id?: number) {
  */
 export async function windowLastTgroup(id?: number) {
     if (hasNativeTabGroups()) {
-        try {
-            const windowId = id ?? (await activeWindowId())
-            const [groups, tabs] = await Promise.all([
-                browserBg.tabGroups.query({ windowId }),
-                browserBg.tabs.query({ windowId }),
-            ])
-            const activeTab = tabs.find(t => t.active)
-            const activeGroupId = activeTab?.groupId
-            const titleById = new Map<number, string>()
-            for (const g of groups) {
-                if (g.title && g.id !== activeGroupId) {
-                    titleById.set(g.id, g.title)
-                }
-            }
-            let lastGroup: string | undefined
-            let maxLastAccessed = -1
-            for (const tab of tabs) {
-                const title = titleById.get(tab.groupId)
-                if (title === undefined) continue
-                const accessed = tab.lastAccessed || 0
-                if (accessed > maxLastAccessed) {
-                    maxLastAccessed = accessed
-                    lastGroup = title
-                }
-            }
-            return lastGroup
-        } catch (e) {
-            logger.warning(`Failed to get last active tab group: ${e}`)
-        }
+        return (await nativeGroupState(id)).alternate?.title
     }
 
     const otherGroupsTabs = await tgroupTabs(await windowTgroup(id), true)
@@ -421,12 +327,7 @@ export async function tabTgroup(id?: number) {
         const tabId = id ?? (await activeTabId())
         try {
             const tab = await browserBg.tabs.get(tabId)
-            if (tab.groupId === -1) return undefined
-            const groups = await browserBg.tabGroups.query({
-                windowId: tab.windowId,
-            })
-            const group = groups.find(g => g.id === tab.groupId)
-            return group?.title
+            return (await nativeGroupForTab(tab))?.title
         } catch (e) {
             logger.warning(`Failed to get tab group: ${e}`)
         }
@@ -458,6 +359,19 @@ async function tabIdsOrCurrent(ids?: number | number[]): Promise<number[]> {
     return ids
 }
 
+export async function groupNativeTabs(
+    windowId: number,
+    tabIds: number[],
+    target: number | { title: string; color?: TabGroupColor },
+) {
+    if (typeof target === "number") {
+        return browserBg.tabs.group({ tabIds, groupId: target })
+    }
+    const groupId = await browserBg.tabs.group({ tabIds, createProperties: { windowId } })
+    await browserBg.tabGroups.update(groupId, target)
+    return groupId
+}
+
 /**
  * Set the a tab's tab group.
  *
@@ -472,25 +386,9 @@ export async function setTabTgroup(name: string, id?: number | number[]) {
 
     if (hasNativeTabGroups()) {
         if (ids.length === 0) return
-        try {
-            const tab = await browserBg.tabs.get(ids[0])
-            const windowId = tab.windowId
-            const existingGroupId = await getGroupIdFromName(name, windowId)
-            if (existingGroupId !== undefined) {
-                return await browserBg.tabs.group({
-                    tabIds: ids,
-                    groupId: existingGroupId,
-                })
-            }
-            const groupId = await browserBg.tabs.group({
-                tabIds: ids,
-                createProperties: { windowId },
-            })
-            await browserBg.tabGroups.update(groupId, { title: name })
-            return groupId
-        } catch (e) {
-            logger.warning(`Failed to group tabs: ${e}`)
-        }
+        const { windowId } = await browserBg.tabs.get(ids[0])
+        const groupId = await getGroupIdFromName(name, windowId)
+        return groupNativeTabs(windowId, ids, groupId ?? { title: name })
     }
 
     return Promise.all(
@@ -617,24 +515,11 @@ export async function tgroupClearOldInfo(
 
     if (newName) {
         promises.push(setWindowTgroup(newName, id))
-        if (hasNativeTabGroups()) {
-            const oldGroupId = await getGroupIdFromName(oldName, id)
-            if (oldGroupId !== undefined) {
-                promises.push(
-                    browserBg.tabGroups.update(oldGroupId, { title: newName })
-                        .catch(e => logger.warning(`Failed to rename tab group: ${e}`)),
-                )
-            }
-        } else {
-            promises.push(
-                tgroupTabs(oldName, false, id).then(tabs => {
-                    setTabTgroup(
-                        newName,
-                        tabs.map(tab => tab.id),
-                    )
-                }),
-            )
-        }
+        promises.push(
+            tgroupTabs(oldName, false, id).then(tabs =>
+                setTabTgroup(newName, tabs.map(tab => tab.id)),
+            ),
+        )
     }
     return Promise.all(promises)
 }
@@ -666,6 +551,12 @@ export async function tgroupActivate(name: string) {
  *
  */
 export async function tgroupActivateLast() {
+    if (hasNativeTabGroups()) {
+        const { alternate, windowId } = await nativeGroupState()
+        if (!alternate) throw new Error("No last tab group")
+        await activateNativeGroup(alternate.id, windowId)
+        return alternate.title ?? ""
+    }
     const lastTabGroup = await windowLastTgroup()
     return tgroupActivate(lastTabGroup).then(() => lastTabGroup)
 }
@@ -753,7 +644,7 @@ export async function tgroupHandleTabActivated(activeInfo) {
     }
 
     const windowGroup = await windowTgroup(activeInfo.windowId)
-    const tabGroup = await tabTgroup(activeInfo.tab)
+    const tabGroup = await tabTgroup(activeInfo.tabId)
     const promises = []
     if (windowGroup && tabGroup && windowGroup != tabGroup) {
         await setWindowTgroup(tabGroup, activeInfo.windowId)
@@ -861,14 +752,14 @@ export async function tgroupHandleTabDetached(tabId: number, detachInfo) {
  */
 export async function migrateToNativeGroups() {
     if (!hasNativeTabGroups()) {
-        logger.warning("Native tab groups API not available, cannot migrate")
-        return
+        throw new Error("Native tab groups API not available, cannot migrate")
     }
 
     logger.info("Starting migration of legacy tab groups to native groups...")
 
     const windows = await browserBg.windows.getAll()
     let totalMigrated = 0
+    const failures: string[] = []
 
     for (const win of windows) {
         const windowId = win.id
@@ -876,65 +767,129 @@ export async function migrateToNativeGroups() {
             windowId,
             "tridactyl-tgroups",
         )
-        if (!legacyGroups || !Array.isArray(legacyGroups) || legacyGroups.length === 0) {
+        if (
+            !legacyGroups ||
+            !Array.isArray(legacyGroups) ||
+            legacyGroups.length === 0
+        ) {
             continue
         }
 
-        const tabs = await browserBg.tabs.query({ windowId })
-        const tabGroupMap: Map<string, number[]> = new Map()
-        const tabEntries = await Promise.all(
+        const { tabs, groups } = await nativeGroupState(windowId)
+        const entries = await Promise.all(
             tabs
                 .filter(tab => tab.id !== undefined)
-                .map(async tab => ({
-                    id: tab.id,
-                    groupName: (await browserBg.sessions.getTabValue(
+                .map(async tab => {
+                    const value = await browserBg.sessions.getTabValue(
                         tab.id,
                         "tridactyl-tgroup",
-                    )) as string | undefined,
-                })),
+                    )
+                    const name =
+                        typeof value === "string" &&
+                        legacyGroups.includes(value)
+                            ? value
+                            : undefined
+                    return { tab, name }
+                }),
         )
-
-        for (const { id: tabId, groupName } of tabEntries) {
-            if (groupName && legacyGroups.includes(groupName)) {
-                if (!tabGroupMap.has(groupName)) {
-                    tabGroupMap.set(groupName, [])
-                }
-                tabGroupMap.get(groupName).push(tabId)
+        const byName = new Map<string, browser.tabs.Tab[]>()
+        const splitViews = new Map<number, Set<string | undefined>>()
+        for (const { tab, name } of entries) {
+            if (name) {
+                if (!byName.has(name)) byName.set(name, [])
+                byName.get(name).push(tab)
+            }
+            if (
+                "splitViewId" in tab &&
+                typeof tab.splitViewId === "number" &&
+                tab.splitViewId >= 0
+            ) {
+                if (!splitViews.has(tab.splitViewId))
+                    splitViews.set(tab.splitViewId, new Set())
+                splitViews.get(tab.splitViewId).add(name)
             }
         }
 
-        let windowHadFailure = false
-        const migratedTabIds: number[] = []
-        for (const [groupName, tabIds] of tabGroupMap) {
-            if (tabIds.length === 0) continue
+        // Firefox moves an entire split view even if only one tab is requested.
+        const conflicts = new Set<string>()
+        for (const names of splitViews.values()) {
+            if (names.size < 2) continue
+            for (const name of names) if (name) conflicts.add(name)
+        }
+
+        const migrated = new Map<string, number>()
+        for (const [name, members] of byName) {
             try {
-                const groupId = await browserBg.tabs.group({
-                    tabIds,
-                    createProperties: { windowId },
-                })
-                await browserBg.tabGroups.update(groupId, { title: groupName })
-                // Legacy groups hide inactive tabs via browser.tabs.hide();
-                // unhide them so Firefox native group expand/collapse works.
-                await browserBg.tabs.show(tabIds)
-                migratedTabIds.push(...tabIds)
-                totalMigrated++
-                logger.info(`Migrated group "${groupName}" with ${tabIds.length} tabs`)
-            } catch (e) {
-                windowHadFailure = true
-                logger.warning(`Failed to migrate group "${groupName}": ${e}`)
+                if (conflicts.has(name))
+                    throw new Error("Conflicting split-view assignments")
+                const ids = members.map(tab => tab.id)
+                const existing = members.find(
+                    tab => tab.groupId !== undefined && tab.groupId !== -1,
+                )
+                let groupId: number
+                if (existing) {
+                    groupId = existing.groupId
+                    if (
+                        members.some(tab => tab.groupId !== groupId) ||
+                        groups.find(group => group.id === groupId)?.title !==
+                            name
+                    ) {
+                        throw new Error("Conflicting native group membership")
+                    }
+                } else {
+                    groupId = await groupNativeTabs(windowId, ids, {
+                        title: name,
+                    })
+                }
+                await browserBg.tabs.show(ids)
+                migrated.set(name, groupId)
+            } catch (error) {
+                failures.push(`"${name}": ${error}`)
             }
         }
 
-        await Promise.all(
-            migratedTabIds.map(tabId =>
-                browserBg.sessions.removeTabValue(tabId, "tridactyl-tgroup"),
-            ),
+        // A later grouping operation can change an earlier group's membership.
+        const final = await nativeGroupState(windowId)
+        const titles = new Map(
+            final.groups.map(group => [group.id, group.title]),
         )
-        if (!windowHadFailure) {
-            await browserBg.sessions.removeWindowValue(windowId, "tridactyl-tgroups")
-            await browserBg.sessions.removeWindowValue(windowId, "tridactyl-active-tgroup")
+        const finalTabs = new Map(final.tabs.map(tab => [tab.id, tab]))
+        let verified = 0
+        for (const [name, groupId] of migrated) {
+            const members = byName.get(name)
+            if (
+                titles.get(groupId) !== name ||
+                members.some(({ id }) => {
+                    const tab = finalTabs.get(id)
+                    return !tab || tab.groupId !== groupId || tab.hidden
+                })
+            ) {
+                failures.push(`"${name}": Could not verify migrated tabs`)
+                continue
+            }
+            await Promise.all(
+                members.map(tab =>
+                    browserBg.sessions.removeTabValue(
+                        tab.id,
+                        "tridactyl-tgroup",
+                    ),
+                ),
+            )
+            verified++
+        }
+        totalMigrated += verified
+        if (verified === byName.size) {
+            await browserBg.sessions.removeWindowValue(
+                windowId,
+                "tridactyl-tgroups",
+            )
+            await browserBg.sessions.removeWindowValue(
+                windowId,
+                "tridactyl-active-tgroup",
+            )
         }
     }
 
     logger.info(`Migration complete. Migrated ${totalMigrated} groups.`)
+    return failures
 }

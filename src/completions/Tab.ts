@@ -277,7 +277,7 @@ export class BufferCompletionSource extends TabCompletionSource {
             return
         }
 
-        const optionSet = prefix === "tabmove" ? prefix : "default"
+        const optionSet = prefix === "tab" || prefix === "tabmove" ? prefix : "default"
         const cacheHit =
             !this.optionsDirty && !wasHidden && this.optionSet === optionSet
         let options: BufferCompletionOption[]

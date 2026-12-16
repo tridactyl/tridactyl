@@ -1,5 +1,4 @@
 import {
-    _resetNativeTabGroupsCache,
     migrateToNativeGroups,
     moveNativeGroup,
     setNativeGroupCollapsed,
@@ -58,10 +57,9 @@ const bg = webext.browserBg as any
 
 describe("native tab groups", () => {
     beforeEach(() => {
-        jest.clearAllMocks()
+        jest.resetAllMocks()
         ;(webext.activeWindowId as jest.Mock).mockResolvedValue(1)
         ;(webext.activeTabId as jest.Mock).mockResolvedValue(10)
-        _resetNativeTabGroupsCache()
     })
 
     test("setTabTgroup creates new native group directly without temp tab", async () => {
@@ -141,36 +139,120 @@ describe("native tab groups", () => {
         })
     })
 
-    test("migrateToNativeGroups unhides tabs and preserves legacy data on partial failure", async () => {
-        bg.windows.getAll.mockResolvedValue([{ id: 1 }])
-        bg.sessions.getWindowValue.mockResolvedValue(["ok", "bad"])
-        bg.tabs.query.mockResolvedValue([
-            { id: 10, windowId: 1 },
-            { id: 11, windowId: 1 },
-        ])
-        bg.sessions.getTabValue.mockImplementation((tabId: number) =>
-            Promise.resolve(tabId === 10 ? "ok" : "bad"),
-        )
-        bg.tabs.group
-            .mockResolvedValueOnce(50)
-            .mockRejectedValueOnce(new Error("boom"))
-        bg.tabGroups.update.mockResolvedValue({})
-        bg.tabs.show.mockResolvedValue(undefined)
-        bg.sessions.removeTabValue.mockResolvedValue(undefined)
+    test.each(["query", "group", "update"])(
+        "native %s failure cannot fall through to a session write",
+        async step => {
+            bg.tabs.get.mockResolvedValue({ id: 10, windowId: 1 })
+            bg.tabGroups.query.mockResolvedValue([])
+            bg.tabs.group.mockResolvedValue(42)
+            const api = step === "group" ? bg.tabs : bg.tabGroups
+            api[step].mockRejectedValueOnce(new Error(step))
+            await expect(setTabTgroup("work", 10)).rejects.toThrow(step)
+            expect(bg.sessions.setTabValue).not.toHaveBeenCalled()
+        },
+    )
 
-        await migrateToNativeGroups()
+    describe("migration", () => {
+        beforeEach(() => {
+            bg.windows.getAll.mockResolvedValue([{ id: 1 }])
+            bg.sessions.getWindowValue.mockResolvedValue(["work", "home"])
+            bg.sessions.getTabValue.mockImplementation(async id =>
+                id === 10 ? "work" : "home",
+            )
+            bg.tabs.group.mockResolvedValue(50)
+            bg.tabGroups.query.mockResolvedValue([])
+            bg.tabGroups.update.mockResolvedValue({})
+            bg.tabs.show.mockResolvedValue(undefined)
+        })
 
-        expect(bg.tabs.create).not.toHaveBeenCalled()
-        expect(bg.tabs.show).toHaveBeenCalledWith([10])
-        expect(bg.sessions.removeTabValue).toHaveBeenCalledWith(
-            10,
-            "tridactyl-tgroup",
+        test("clears only successfully named, shown and verified groups", async () => {
+            bg.tabs.query
+                .mockResolvedValueOnce([{ id: 10 }, { id: 11 }])
+                .mockResolvedValue([
+                    { id: 10, groupId: 50 },
+                    { id: 11, groupId: -1 },
+                ])
+            bg.tabGroups.query
+                .mockResolvedValueOnce([])
+                .mockResolvedValue([{ id: 50, title: "work" }])
+            bg.tabs.group
+                .mockResolvedValueOnce(50)
+                .mockRejectedValueOnce(new Error("boom"))
+            await migrateToNativeGroups()
+            expect(bg.tabs.group).toHaveBeenCalledWith({
+                tabIds: [10],
+                createProperties: { windowId: 1 },
+            })
+            expect(bg.tabGroups.update).toHaveBeenCalledWith(50, {
+                title: "work",
+            })
+            expect(bg.tabs.show).toHaveBeenCalledWith([10])
+            expect(bg.sessions.removeTabValue.mock.calls).toEqual([
+                [10, "tridactyl-tgroup"],
+            ])
+            expect(bg.sessions.removeWindowValue).not.toHaveBeenCalled()
+        })
+
+        test("conflicting split views and existing groups retain their assignments", async () => {
+            bg.tabs.query.mockResolvedValue([
+                { id: 10, splitViewId: 0 },
+                { id: 11, splitViewId: 0 },
+            ])
+            const splitFailures = await migrateToNativeGroups()
+            expect(splitFailures).toHaveLength(2)
+            expect(splitFailures.join(" ")).toMatch(/split-view/)
+            bg.tabs.query.mockResolvedValue([{ id: 10, groupId: 7 }])
+            bg.tabGroups.query.mockResolvedValue([{ id: 7, title: "other" }])
+            await migrateToNativeGroups()
+            expect(bg.tabs.group).not.toHaveBeenCalled()
+            expect(bg.sessions.removeTabValue).not.toHaveBeenCalled()
+            expect(bg.sessions.removeWindowValue).not.toHaveBeenCalled()
+        })
+
+        test.each(["update", "show", "membership", "title", "hidden"])(
+            "retains metadata on %s failure after grouping",
+            async step => {
+                bg.tabs.query
+                    .mockResolvedValueOnce([{ id: 10 }])
+                    .mockResolvedValue([
+                        {
+                            id: 10,
+                            groupId: step === "membership" ? 51 : 50,
+                            hidden: step === "hidden",
+                        },
+                    ])
+                bg.tabGroups.query
+                    .mockResolvedValueOnce([])
+                    .mockResolvedValue([
+                        { id: 50, title: step === "title" ? "other" : "work" },
+                    ])
+                if (step === "update")
+                    bg.tabGroups.update.mockRejectedValueOnce(new Error(step))
+                if (step === "show")
+                    bg.tabs.show.mockRejectedValueOnce(new Error(step))
+                await migrateToNativeGroups()
+                expect(bg.tabs.group).toHaveBeenCalledTimes(1)
+                expect(bg.sessions.removeTabValue).not.toHaveBeenCalled()
+                expect(bg.sessions.removeWindowValue).not.toHaveBeenCalled()
+            },
         )
-        expect(bg.sessions.removeTabValue).not.toHaveBeenCalledWith(
-            11,
-            "tridactyl-tgroup",
-        )
-        expect(bg.sessions.removeWindowValue).not.toHaveBeenCalled()
+
+        test("retry finishes an already grouped split view without regrouping", async () => {
+            bg.sessions.getTabValue.mockResolvedValue("work")
+            bg.tabs.query.mockResolvedValue([
+                { id: 10, groupId: 50, splitViewId: 1 },
+                { id: 11, groupId: 50, splitViewId: 1 },
+            ])
+            bg.tabGroups.query.mockResolvedValue([{ id: 50, title: "work" }])
+            await migrateToNativeGroups()
+            expect(bg.tabs.group).not.toHaveBeenCalled()
+            expect(bg.tabs.show).toHaveBeenCalledWith([10, 11])
+            expect(bg.sessions.removeTabValue).toHaveBeenCalledTimes(2)
+            expect(bg.sessions.removeWindowValue.mock.calls).toEqual([
+                [1, "tridactyl-tgroups"],
+                [1, "tridactyl-active-tgroup"],
+            ])
+        })
     })
 
     test("tgroupTabs filters in a single tabs.query call", async () => {
@@ -203,6 +285,7 @@ describe("native tab groups", () => {
 
         const last = await windowLastTgroup(1)
         expect(last).toBe("recent")
+        expect(bg.tabGroups.query).toHaveBeenCalledTimes(1)
         expect(bg.tabs.query).toHaveBeenCalledTimes(1)
     })
 
@@ -242,7 +325,7 @@ describe("native tab groups", () => {
         await tgroupHandleTabUpdated(1, { pinned: true }, { windowId: 1 } as any)
         await tgroupHandleTabRemoved(1, { windowId: 1, isWindowClosing: false })
         await tgroupHandleTabDetached(1, { oldWindowId: 1 })
-        await tgroupHandleTabActivated({ windowId: 1, tab: 1 })
+        await tgroupHandleTabActivated({ windowId: 1, tabId: 1 })
 
         expect(bg.tabs.query).not.toHaveBeenCalled()
         expect(bg.tabs.group).not.toHaveBeenCalled()

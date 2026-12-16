@@ -452,7 +452,7 @@ function addStatusIndicator() {
             result = mode + " " + suffix
         }
 
-        const tabGroup = await tabTgroup()
+        const tabGroup = await tabTgroup(await webext.ownTabId())
         if (tabGroup) {
             result = result + " | " + tabGroup
         }

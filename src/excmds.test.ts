@@ -43,7 +43,7 @@ const tabEvent = { addListener: jest.fn() }
 Object.assign(browser.tabs, {
     onDetached: tabEvent,
     onAttached: tabEvent,
-    onActivated: tabEvent,
+    onActivated: { addListener: jest.fn() },
 })
 Object.assign(browser.runtime, {
     getPlatformInfo: jest.fn(),
@@ -402,4 +402,315 @@ test("`ttscontrol` rejects unknown actions", async () => {
     await expect(ttscontrol("invalid")).rejects.toThrow(
         "Unknown text-to-speech action: invalid",
     )
+})
+
+describe("native tab group commands", () => {
+    const commands = backgroundExcmds
+    const groups = { query: jest.fn(), update: jest.fn(), get: jest.fn() }
+    const group = jest.fn()
+    const onActivated = jest.mocked(browser.tabs.onActivated.addListener).mock
+        .calls[0][0]
+    const originalGroup = browser.tabs.group
+    const originalGroups = browser.tabGroups
+
+    function windowTabs(titles: string[], memberships: number[], active = 0) {
+        const nativeGroups = titles.map((title, i) => ({
+            id: i + 1,
+            title,
+            windowId: 1,
+        }))
+        const tabs = memberships.map((groupId, i) => ({
+            id: 10 + i,
+            index: i,
+            windowId: 1,
+            groupId,
+            active: i === active,
+            lastAccessed: i === active ? 100 : 20 - i,
+            pinned: false,
+            hidden: false,
+            title: "Tab " + i,
+            url: "https://example.org/" + i,
+            mutedInfo: { muted: false },
+        }))
+        groups.query.mockResolvedValue(nativeGroups)
+        groups.get.mockImplementation(async id =>
+            nativeGroups.find(g => g.id === id),
+        )
+        groups.update.mockResolvedValue({})
+        jest.mocked(webext.activeTab).mockResolvedValue(
+            tabs[active] as browser.tabs.Tab,
+        )
+        jest.mocked(browser.tabs.query).mockImplementation(
+            async query =>
+                tabs.filter(t =>
+                    Object.entries(query).every(
+                        ([key, value]) =>
+                            key === "currentWindow" ||
+                            value === undefined ||
+                            t[key] === value,
+                    ),
+                ) as browser.tabs.Tab[],
+        )
+        jest.mocked(browser.tabs.get).mockImplementation(
+            async id => tabs.find(t => t.id === id) as browser.tabs.Tab,
+        )
+        return tabs
+    }
+
+    beforeEach(() => {
+        jest.clearAllMocks()
+        Object.assign(browser, { tabGroups: groups })
+        Object.assign(browser.tabs, { group })
+        group.mockReset().mockResolvedValue(9)
+        jest.mocked(browser.windows.getCurrent).mockResolvedValue({
+            id: 1,
+        } as browser.windows.Window)
+    })
+
+    afterEach(() => {
+        Object.assign(browser, { tabGroups: originalGroups })
+        Object.assign(browser.tabs, { group: originalGroup })
+    })
+
+    test.each([
+        [1, [], 11, 10],
+        [0, ["#"], 11, undefined],
+    ] as const)(
+        "close targets the correct duplicate from active index %i",
+        async (index, args, closed, activated) => {
+            windowTabs(["Work", "Work", "Home"], [1, 2, 3], index)
+            await commands.tgroupclose(...args)
+            expect(browser.tabs.remove).toHaveBeenCalledWith([closed])
+            if (activated)
+                expect(browser.tabs.update).toHaveBeenCalledWith(activated, {
+                    active: true,
+                })
+            else expect(browser.tabs.update).not.toHaveBeenCalled()
+        },
+    )
+
+    test("ambiguous names and duplicate renames fail before modifying any tabs", async () => {
+        windowTabs(["Work", "Work", "Home"], [1, 2, 3], 2)
+        await expect(commands.tgroupclose("Work")).rejects.toThrow(/ambiguous/i)
+        await expect(commands.tgroupswitch("Work")).rejects.toThrow(
+            /ambiguous/i,
+        )
+        await expect(commands.tgroupmove("Work")).rejects.toThrow(/ambiguous/i)
+        await expect(commands.tgrouprename("Work")).rejects.toThrow(/exists/i)
+        expect(browser.tabs.remove).not.toHaveBeenCalled()
+        expect(groups.update).not.toHaveBeenCalled()
+        expect(group).not.toHaveBeenCalled()
+    })
+
+    test("switch matches a literal wildcard title exactly", async () => {
+        windowTabs(["Team X", "Team *", "Home"], [1, 2, 3], 2)
+        await commands.tgroupswitch("Team", "*")
+        expect(browser.tabs.update).toHaveBeenCalledWith(11, { active: true })
+    })
+
+    test("cycling from an ungrouped tab starts at either end of the tab strip", async () => {
+        windowTabs(["Last", "First"], [2, 2, -1, 1], 2)
+        await expect(commands.tgroupnext()).resolves.toBe("First")
+        expect(browser.tabs.update).toHaveBeenLastCalledWith(10, { active: true })
+        await expect(commands.tgroupprev()).resolves.toBe("Last")
+        expect(browser.tabs.update).toHaveBeenLastCalledWith(13, { active: true })
+    })
+
+    test("cycling without any groups leaves the active tab alone", async () => {
+        windowTabs([], [-1])
+        await expect(commands.tgroupnext()).rejects.toThrow("No tab groups exist")
+        expect(browser.tabs.update).not.toHaveBeenCalled()
+    })
+
+    test("toggle expands the named group even when a different group is active", async () => {
+        windowTabs(["Here", "Team Blue"], [1, 2])
+        groups.query.mockResolvedValue([
+            { id: 1, title: "Here", collapsed: false },
+            { id: 2, title: "Team Blue", collapsed: true },
+        ])
+        await commands.tgrouptoggle("Team", "Blue")
+        expect(groups.update).toHaveBeenCalledWith(2, { collapsed: false })
+    })
+
+    test("untitled groups count for cycling, rename and first-group behavior", async () => {
+        windowTabs(["", ""], [1, 2, -1, -1])
+        await commands.tgroupnext()
+        expect(browser.tabs.update).toHaveBeenCalledWith(11, { active: true })
+        await commands.tgrouprename("My", "Team")
+        expect(groups.update).toHaveBeenCalledWith(1, { title: "My Team" })
+        windowTabs([""], [1, -1, -1], 1)
+        await commands.tgroupswitch("Work")
+        expect(group).toHaveBeenCalledWith({
+            tabIds: [11],
+            createProperties: { windowId: 1 },
+        })
+    })
+
+    test("ungrouped tabs have no implicit rename or close target", async () => {
+        windowTabs(["A", "B"], [1, 2, -1], 2)
+        await expect(commands.tgrouprename("C")).rejects.toThrow(
+            /not in a tab group/i,
+        )
+        await expect(commands.tgroupclose()).rejects.toThrow(
+            /not in a tab group/i,
+        )
+        expect(browser.tabs.update).not.toHaveBeenCalled()
+        expect(browser.tabs.remove).not.toHaveBeenCalled()
+    })
+
+    test("the only group is a valid alternate from a loose tab", async () => {
+        windowTabs(["Work"], [1, -1], 1)
+        await commands.tgroupswitch("#")
+        expect(browser.tabs.update).toHaveBeenCalledWith(10, { active: true })
+    })
+
+    test("attach creates the first group with just the current tab", async () => {
+        windowTabs([], [-1, -1])
+        await commands.tgroupattach("My", "Team")
+        expect(group).toHaveBeenCalledWith({
+            tabIds: [10],
+            createProperties: { windowId: 1 },
+        })
+        expect(groups.update).toHaveBeenCalledWith(9, { title: "My Team" })
+    })
+
+    test("a rejected move leaves focus and status alone", async () => {
+        windowTabs(["A", "B"], [1, 1, 2])
+        group.mockRejectedValueOnce(new Error("group failed"))
+        await expect(commands.tgroupmove("B")).rejects.toThrow("group failed")
+        expect(browser.tabs.update).not.toHaveBeenCalled()
+        expect(Messaging.messageActiveTab).not.toHaveBeenCalled()
+        expect(Messaging.messageTab).not.toHaveBeenCalled()
+    })
+
+    test("moving a split view selects the remaining source tab", async () => {
+        const tabs = windowTabs(["A", "B"], [1, 1, 1, 2])
+        group.mockImplementationOnce(async () => {
+            tabs[0].groupId = tabs[1].groupId = 2
+            return 2
+        })
+        await commands.tgroupmove("B")
+        expect(browser.tabs.update).toHaveBeenCalledWith(12, { active: true })
+    })
+
+    test("collect preserves non-color suffixes and leaves an unrelated active tab alone", async () => {
+        windowTabs(["A"], [1, -1])
+        await commands.tgroupcollect("Team", "constructor")
+        expect(groups.update).toHaveBeenCalledWith(9, {
+            title: "Team constructor",
+        })
+        expect(Messaging.messageActiveTab).not.toHaveBeenCalled()
+        expect(Messaging.messageTab).not.toHaveBeenCalled()
+    })
+
+    test("collect normalizes a color and refreshes only the collected active tab", async () => {
+        windowTabs(["Other"], [1, -1, -1], 1)
+        await commands.tgroupcollect("New", "Team", "Gray")
+        expect(group).toHaveBeenCalledWith({
+            tabIds: [11, 12],
+            createProperties: { windowId: 1 },
+        })
+        expect(groups.update).toHaveBeenCalledWith(9, {
+            title: "New Team",
+            color: "grey",
+        })
+        expect(Messaging.messageTab).toHaveBeenCalledWith(
+            11,
+            "excmd_content",
+            "setContentStateGroup",
+            ["New Team"],
+        )
+    })
+
+    test("move to # keeps the alternate ID even when titles match", async () => {
+        const tabs = windowTabs(["Work", "Work"], [1, 2], 1)
+        group.mockImplementationOnce(async () => {
+            tabs[1].groupId = 1
+            return 1
+        })
+        await commands.tgroupmove("#")
+        expect(group).toHaveBeenCalledWith({ tabIds: [11], groupId: 1 })
+        expect(browser.tabs.update).not.toHaveBeenCalled()
+    })
+
+    test("large backward counts wrap within the active group", async () => {
+        windowTabs(["A", "B"], [1, 1, 2, 2, 2])
+        await commands.tabprev("3")
+        expect(browser.tabs.update).toHaveBeenCalledWith(11, { active: true })
+    })
+
+    test("activation targets the event tab even when another window has focus", async () => {
+        windowTabs(["A", "B"], [1, 2], 1)
+        await onActivated({ tabId: 11, windowId: 1 })
+        expect(Messaging.messageTab).toHaveBeenCalledWith(
+            11,
+            "excmd_content",
+            "setContentStateGroup",
+            ["B"],
+        )
+        expect(Messaging.messageActiveTab).not.toHaveBeenCalled()
+    })
+
+    test("a late activation cannot overwrite a newer selection", async () => {
+        windowTabs(["A", "B"], [1, 2], 1)
+        let complete: (tabs: browser.tabs.Tab[]) => void
+        jest.mocked(browser.tabs.query).mockReturnValueOnce(
+            new Promise(resolve => {
+                complete = resolve
+            }),
+        )
+        const pending = onActivated({ tabId: 10, windowId: 1 })
+        await onActivated({ tabId: 11, windowId: 1 })
+        complete([{ id: 10, groupId: 1 } as browser.tabs.Tab])
+        await pending
+        expect(jest.mocked(Messaging.messageTab).mock.calls).toEqual([
+            [11, "excmd_content", "setContentStateGroup", ["B"]],
+        ])
+    })
+
+    test("group completions mark ambiguous names and do not offer the reserved # title", async () => {
+        require("./lib/DANGEROUS-html-tagged-template.js")
+        const { TabGroupCompletionSource } = require("./completions/TabGroup")
+        windowTabs(["Work", "Work", "#", "Home"], [1, 2, 3, 4], 1)
+        const source = new TabGroupCompletionSource(document.body)
+        await source.filter("tgroupclose ")
+        expect(source.visibleCompletions()).toEqual([
+            "tgroupclose Work",
+            "tgroupclose Work",
+            "tgroupclose Home",
+        ])
+        expect(
+            source.options
+                .slice(0, 2)
+                .map(option => option.html.querySelector(".title").textContent),
+        ).toEqual(["Work (ambiguous)", "Work (ambiguous)"])
+    })
+
+    test("typing # keeps the alternate selector even when titles are duplicates", async () => {
+        require("./lib/DANGEROUS-html-tagged-template.js")
+        const { TabGroupCompletionSource } = require("./completions/TabGroup")
+        windowTabs(["Work", "Work", "Home"], [1, 2, 3], 1)
+        const source = new TabGroupCompletionSource(document.body)
+        await source.filter("tgroupclose #")
+        expect(source.completion).toBeUndefined()
+    })
+
+    test("editing a visible tab prefix changes the numbering scope in both directions", async () => {
+        require("./lib/DANGEROUS-html-tagged-template.js")
+        const { BufferCompletionSource } = require("./completions/Tab")
+        windowTabs(["A", "B"], [1, 1, 2, 2], 2)
+        Object.assign(browser, {
+            contextualIdentities: { query: jest.fn().mockResolvedValue([]) },
+        })
+        HTMLElement.prototype.scrollIntoView = jest.fn()
+        const source = new BufferCompletionSource(document.body)
+        for (const [prefix, ids] of [
+            ["tab ", [12, 13]],
+            ["tabclose ", [10, 11, 12, 13]],
+            ["tab ", [12, 13]],
+        ]) {
+            await source.filter(prefix)
+            expect(source.options.map(option => option.tabId)).toEqual(ids)
+        }
+    })
 })

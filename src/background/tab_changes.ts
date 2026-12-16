@@ -1,21 +1,21 @@
-const UPDATE_PENDING = 1
-const PRIORITY_PENDING = 2
-let tabChanges = 0
+let tabChanges: "priority" | "updated" | undefined
 let sendingTabChanges: Promise<void>
 export function messageTabChanges(command: string) {
-    tabChanges |=
+    if (
         /^tab_(?:close|created|moved|activated|attached|detached)$/u.test(
             command,
         )
-            ? PRIORITY_PENDING
-            : UPDATE_PENDING
+    ) {
+        tabChanges = "priority"
+    } else {
+        tabChanges ??= "updated"
+    }
     sendingTabChanges ||= new Promise<void>(resolve =>
         setTimeout(resolve, 0),
     ).then(async () => {
         while (tabChanges) {
             const changes = tabChanges
-            tabChanges = 0
-            const priority = changes & PRIORITY_PENDING
+            tabChanges = undefined
             const tabs = await browser.tabs
                 .query({ active: true })
                 .catch(() => [])
@@ -24,7 +24,7 @@ export function messageTabChanges(command: string) {
                     browser.tabs
                         .sendMessage(tab.id, {
                             type: "tab_changes",
-                            command: priority ? "priority" : "updated",
+                            command: changes,
                         })
                         .catch(() => undefined),
                 ),
@@ -32,4 +32,14 @@ export function messageTabChanges(command: string) {
         }
         sendingTabChanges = undefined
     })
+}
+
+export function listenForTabGroupChanges() {
+    if (!browser.tabGroups) return
+    const changed = () => messageTabChanges("tab_group_changed")
+    browser.tabs.onUpdated.addListener(changed, { properties: ["groupId"] })
+    browser.tabGroups.onCreated?.addListener(changed)
+    browser.tabGroups.onUpdated?.addListener(changed)
+    browser.tabGroups.onRemoved?.addListener(changed)
+    browser.tabGroups.onMoved?.addListener(changed)
 }
