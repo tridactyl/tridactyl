@@ -413,6 +413,13 @@ class HintState {
 export let modeState: HintState
 let stopRefresh: (() => void) | undefined
 
+function isOwnClassMutation(m: MutationRecord): boolean {
+    if (m.attributeName !== "class") return false
+    const strip = (s: string) =>
+        s.replace(/\bTridactylHint(?:Elem|Active)\b/g, "").replace(/\s+/g, " ").trim()
+    return strip(m.oldValue || "") === strip((m.target as Element).getAttribute("class") || "")
+}
+
 interface Hintables {
     elements: Element[]
     hintclasses?: string[]
@@ -601,11 +608,16 @@ export function hintPage(
             state.deOverlap()
         }
         const observer = new MutationObserver(ms => {
-            if (state.filter || !ms.some(m => !state.hud.contains(m.target))) return
+            if (!ms.some(m => !state.hud.contains(m.target) && !isOwnClassMutation(m))) return
             clearTimeout(timer)
             timer = setTimeout(rebuild, 100)
         })
-        observer.observe(document.documentElement, { childList: true, subtree: true })
+        observer.observe(document.documentElement, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeOldValue: true,
+        })
         stopRefresh = () => {
             observer.disconnect()
             clearTimeout(timer)
