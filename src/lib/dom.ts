@@ -341,7 +341,12 @@ export function isVisible(thing: Element | Range) {
 
 /** More accurate element visibility checking than isVisible.
  */
-export async function getVisibleElemsBySelector(selector: string | null = "*", filters: ElementFilter[] = [], elements: Element[] = []): Promise<HTMLElement[]> {
+export async function getVisibleElemsBySelector(
+    selector: string | null = "*",
+    filters: ElementFilter[] = [],
+    elements: Element[] = [],
+    shadowRoots?: Map<Document, ShadowRoot[]>,
+): Promise<HTMLElement[]> {
     const hideObscured = config.get("hinthideobscured") === "true"
     // Get frames with an accessible ItersectionObserver constructor (including top window)
     const frameWins = [window as any].concat(
@@ -365,7 +370,7 @@ export async function getVisibleElemsBySelector(selector: string | null = "*", f
             const elems = selector
                 ? Array.from(
                     win.document.querySelectorAll(selector),
-                ).concat(...getShadowElementsBySelector(selector, win.document))
+                ).concat(getShadowElementsBySelector(selector, win.document, shadowRoots))
                 : elements.filter(elem => elem.ownerDocument === win.document)
             if (elems.length === 0) {
                 return []
@@ -522,23 +527,39 @@ export function getSelector(e: HTMLElement) {
     return uniqueSelector(e)
 }
 
-/* Get all the elements that match the given selector inside shadow DOM */
-function getShadowElementsBySelector(selector: string, within = document) {
-    let elems = []
+function getShadowRoots(within: Document) {
+    const found: ShadowRoot[] = []
     const roots: (Document | ShadowRoot)[] = [within]
 
     while (roots.length) {
-        const root = roots.pop() as ShadowRoot
+        const root = roots.pop()
         root.querySelectorAll("*").forEach(elem => {
-            if ((elem as HTMLElement).openOrClosedShadowRoot) {
-                roots.push((elem as HTMLElement).openOrClosedShadowRoot)
-                try {
-                    elems = elems.concat(
-                        ...roots[roots.length - 1].querySelectorAll(selector),
-                    )
-                } catch {}
+            const shadow = (elem as HTMLElement).openOrClosedShadowRoot
+            if (shadow) {
+                found.push(shadow)
+                roots.push(shadow)
             }
         })
+    }
+    return found
+}
+
+/* Get all the elements that match the given selector inside shadow DOM */
+function getShadowElementsBySelector(
+    selector: string,
+    within: Document,
+    cache?: Map<Document, ShadowRoot[]>,
+) {
+    let roots = cache?.get(within)
+    if (!roots) {
+        roots = getShadowRoots(within)
+        cache?.set(within, roots)
+    }
+    const elems: Element[] = []
+    for (const root of roots) {
+        try {
+            root.querySelectorAll(selector).forEach(el => elems.push(el))
+        } catch {}
     }
     return elems
 }
@@ -549,9 +570,13 @@ function getShadowElementsBySelector(selector: string, within = document) {
  * @param filters     filter to use (in thre given order) to further chose
  *                    items, or [] for all
  */
-export function getElemsBySelector(selector: string, filters: ElementFilter[]) {
+export function getElemsBySelector(
+    selector: string,
+    filters: ElementFilter[],
+    shadowRoots?: Map<Document, ShadowRoot[]>,
+) {
     let elems = Array.from(document.querySelectorAll(selector))
-    elems = elems.concat(...getShadowElementsBySelector(selector))
+    elems = elems.concat(getShadowElementsBySelector(selector, document, shadowRoots))
     const frameElems = getAllDocumentFrames().reduce((acc, frame) => {
         let newElems = []
         // Errors could be thrown by CSP
