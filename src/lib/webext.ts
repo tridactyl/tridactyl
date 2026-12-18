@@ -148,12 +148,12 @@ export async function activeTabContainerId() {
     return (await activeTab()).cookieStoreId
 }
 
-export async function ownTab() {
+export async function ownTab(): Promise<browser.tabs.Tab> {
     // Warning: this relies on the owntab_background listener being set in messaging.ts in order to work
     return browser.runtime.sendMessage({ type: "owntab_background" })
 }
 
-export async function ownTabId() {
+export async function ownTabId(): Promise<number> {
     return (await ownTab()).id
 }
 

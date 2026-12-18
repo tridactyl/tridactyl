@@ -35,3 +35,13 @@ export function messageTabChanges(command: string) {
         sendingTabChanges = undefined
     })
 }
+
+export function listenForTabGroupChanges() {
+    if (!browser.tabGroups) return
+    const changed = () => messageTabChanges("tab_group_changed")
+    browser.tabs.onUpdated.addListener(changed, { properties: ["groupId"] })
+    browser.tabGroups.onCreated?.addListener(changed)
+    browser.tabGroups.onUpdated?.addListener(changed)
+    browser.tabGroups.onRemoved?.addListener(changed)
+    browser.tabGroups.onMoved?.addListener(changed)
+}
