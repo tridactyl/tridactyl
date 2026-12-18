@@ -21,7 +21,7 @@ export class ThemeCompletionSource extends Completions.CompletionSourceFuse {
     public options: ThemeCompletionOption[]
 
     constructor(private _parent) {
-        super(["set theme", "colourscheme"], "ThemeCompletionSource", "Themes")
+        super(["set theme", "colourscheme"], "ThemeCompletionSource", "Themes", { configKey: "Theme" })
 
         this.updateOptions()
         this._parent.appendChild(this.node)
@@ -36,15 +36,11 @@ export class ThemeCompletionSource extends Completions.CompletionSourceFuse {
         return this.updateOptions(exstr)
     }
 
-    setStateFromScore(scoredOpts: Completions.ScoredOption[]) {
-        super.setStateFromScore(scoredOpts, false)
-    }
-
     private async updateOptions(exstr = "") {
         this.lastExstr = exstr
 
         const themes = staticThemes.concat(
-            Object.keys(await config.get("customthemes")),
+            Object.keys(await config.getAsync("customthemes")),
         )
         const [prefix, query] = this.splitOnPrefix(exstr)
 

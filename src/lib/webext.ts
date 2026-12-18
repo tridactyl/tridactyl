@@ -3,7 +3,6 @@ import browserProxy from "@src/lib/browser_proxy"
 import * as config from "@src/lib/config"
 import * as UrlUtil from "@src/lib/url_util"
 import { sleep } from "@src/lib/patience"
-import * as R from "ramda"
 
 export async function getSortedTabs(
     forceSort?: "mru" | "default",
@@ -149,12 +148,12 @@ export async function activeTabContainerId() {
     return (await activeTab()).cookieStoreId
 }
 
-export async function ownTab() {
+export async function ownTab(): Promise<browser.tabs.Tab> {
     // Warning: this relies on the owntab_background listener being set in messaging.ts in order to work
     return browser.runtime.sendMessage({ type: "owntab_background" })
 }
 
-export async function ownTabId() {
+export async function ownTabId(): Promise<number> {
     return (await ownTab()).id
 }
 
@@ -231,14 +230,15 @@ export async function openInNewTab(
     waitForDOM = false,
 ) {
     // Ensure sensible defaults are used
-    kwargs = R.mergeLeft(kwargs, {
+    kwargs = {
         active: true,
         related: false,
         cookieStoreId: undefined,
         bypassFocusHack: false,
         discarded: false,
         pinned: false,
-    })
+        ...kwargs,
+    }
 
     const thisTab = await activeTab()
     const delayedUrl = kwargs.beforeNavigate && !kwargs.discarded && url

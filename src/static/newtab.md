@@ -26,7 +26,7 @@ REPLACE_ME_WITH_THE_CHANGE_LOG_USING_SED
 -   `gt`/`gT` — go to the next/previous tab.
 -   `d` — close the current tab.
 -   `<C-,>` — "escape hatch": get to a place where you can use Tridactyl. Works anywhere in the browser.
--   `/` — open the find search box. Use <kbd>ctrl</kbd> + g/G to cycle through search results.
+-   `/` — open Firefox's Quick Find bar. While the field has focus, press <kbd>Ctrl</kbd> + F (<kbd>Cmd</kbd> + F on macOS) to change search options such as **Match case**. Use <kbd>ctrl</kbd> + g/G to cycle through search results.
 -   `b` — bring up a list of open tabs in the current window.
 -   `s` — if you want to search for something that looks like a domain name or URL.
 -   `gi` — scroll to and focus the last-used input on the page.

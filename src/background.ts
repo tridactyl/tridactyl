@@ -6,7 +6,7 @@ import * as proxy_background from "@src/lib/browser_proxy_background"
 import * as controller from "@src/lib/controller"
 import { omniscient_controller } from "@src/lib/omniscient_controller"
 import * as perf from "@src/perf"
-import { listenForCounters } from "@src/perf"
+import { listenForCounters, statsLogger } from "@src/perf"
 import * as messaging from "@src/lib/messaging"
 import { listenForTabGroupChanges, messageTabChanges } from "@src/background/tab_changes"
 import * as excmds_background from "@src/.excmds_background.generated"
@@ -94,9 +94,26 @@ browser.windows.onFocusChanged.addListener(windowId => {
     updateContentLocation(windowId)
 })
 
-browser.proxy.onRequest.addListener(Proxy.onRequestListener, {
-    urls: ["<all_urls>"],
-})
+function updateProxyListener() {
+    // Keep the startup listener until the stored configuration is available.
+    const { proxies, subconfigs } = config.USERCONFIG
+    const needed =
+        !config.INITIALISED ||
+        Object.keys(proxies ?? {}).length > 0 ||
+        Object.keys(subconfigs ?? {}).some(k => subconfigs[k]?.proxies)
+    const requests = browser.proxy.onRequest
+    if (needed === requests.hasListener(Proxy.onRequestListener)) return
+    if (needed) {
+        requests.addListener(Proxy.onRequestListener, { urls: ["<all_urls>"] })
+    } else {
+        requests.removeListener(Proxy.onRequestListener)
+    }
+}
+updateProxyListener()
+config.getAsync("proxies").then(updateProxyListener)
+config.addBeforeSaveListener(updateProxyListener)
+config.addChangeListener("proxies", updateProxyListener)
+config.addChangeListener("subconfigs", updateProxyListener)
 
 /**
  * Declare Tab Event Listeners
@@ -249,8 +266,6 @@ browser.tabs.onRemoved.addListener(aucon.tabRemovedListener)
 
 // {{{ PERFORMANCE LOGGING
 
-// An object to collect all of our statistics in one place.
-const statsLogger: perf.StatsLogger = new perf.StatsLogger()
 const messages = {
     browser_action_background: {
         getState: browser_action.getState,

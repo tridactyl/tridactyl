@@ -148,7 +148,9 @@ export async function show(hidehover = false, deadline = Date.now() + 5000) {
         cmdline_iframe.inert = false;
         cmdline_iframe.classList.remove("hidden")
         resizeIframe()
-        resizeObserver.observe(cmdline_iframe.contentWindow.document.body)
+        const frameDocument = cmdline_iframe.contentWindow.document
+        frameDocument.addEventListener("tridactyl-close-commandline", hide_and_blur)
+        resizeObserver.observe(frameDocument.body)
         return true
     } catch (e) {
         // Note: We can't use cmdline_logger.error because it will try to log

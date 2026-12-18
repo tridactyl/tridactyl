@@ -78,6 +78,7 @@ export class TabGroupCompletionSource extends TabCompletionSource {
             ["tgroupswitch", "tgroupmove", "tgroupattach", "tgroupclose", "tgroupcollapse", "tgroupexpand", "tgrouptoggle", "tgroupmovegroup"],
             "TabGroupCompletionSource",
             "Tab Groups",
+            { configKey: "TabGroup" },
         )
 
         this.updateOptions()
