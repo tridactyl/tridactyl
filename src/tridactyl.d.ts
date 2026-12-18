@@ -11,13 +11,19 @@ interface Number {
 
 // Record that we've added convenience objects to window.
 interface Window {
-    tri: any
+    tri: Record<string, unknown>
 }
 
 interface HTMLElement {
     // Firefox-only (?) Element attribute
     // https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/dom/openOrClosedShadowRoot
     openOrClosedShadowRoot: ShadowRoot | null
+}
+
+declare namespace browser.tabs {
+    interface Tab {
+        splitViewId?: number
+    }
 }
 
 /* eslint-disable @typescript-eslint/no-unsafe-function-type */

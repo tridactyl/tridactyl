@@ -259,7 +259,7 @@ export async function rssexec(url: string, type?: string, ...title: string[]) {
         }
     }
     let rsscmd = config.get("rsscmd")
-    if (rsscmd.match("%[uty]")) {
+    if (/%[uty]/.exec(rsscmd)) {
         rsscmd = rsscmd
             .replace("%u", url)
             .replace("%t", title.join(" "))
@@ -511,7 +511,7 @@ export async function loadtheme(themename: string) {
     const path = rcPath.split(separator).slice(0, -1).join(separator) + separator + "themes" + separator + themename + ".css"
     const file = await Native.read(path)
     if (file.code !== 0) {
-        if (Object.keys(await config.get("customthemes")).includes(themename)) return
+        if (Object.keys(await config.getAsync("customthemes")).includes(themename)) return
         throw new Error("Couldn't read theme " + path)
     }
     return set("customthemes." + themename, file.content)
@@ -808,7 +808,7 @@ export async function native() {
 export async function nativeinstall() {
     const tag = IS_BETA ? "master" : TRI_VERSION
     let done
-    const installstr = (await config.get("nativeinstallcmd")).replace("%TAG", tag)
+    const installstr = (await config.getAsync("nativeinstallcmd")).replace("%TAG", tag)
     await yank(installstr)
     if ((await browser.runtime.getPlatformInfo()).os === "win") {
         done = fillcmdline("# Installation command copied to clipboard. Please paste and run it in cmd.exe (other shells won't work) to install the native messenger. If that fails, try opening cmd.exe as Administrator and running the command again.")
@@ -903,6 +903,13 @@ export async function mktridactylrc(...args: string[]) {
  */
 //#background
 export async function source(...args: string[]) {
+    const file = await source_helper(...args)
+    if (file) await fillcmdline_tmp(3000, `# RC sourced from ${file}`)
+}
+
+/** @hidden */
+//#background_helper
+async function source_helper(...args: string[]) {
     if (args[0] === "--url") {
         let url = args[1]
         if (!url || url === "%") url = window.location.href
@@ -914,21 +921,21 @@ export async function source(...args: string[]) {
         const text = await getclip()
         await rc.runRc(text)
     } else {
-        const file = args.join(" ") || undefined
         if (!(await Native.nativegate("0.1.3", false))) throw new Error("`:source` requires the native messenger for local files. Run `:nativeinstall` or use `:source --clipboard`.")
-        if (!(await rc.source(file))) {
-            logger.error("Could not find RC file")
-        }
+        const file = args.join(" ") || "auto"
+        const path = file === "auto" ? await Native.getrcpath() : file
+        if (await rc.source(path)) return path
+        throw new Error("Could not find RC file")
     }
 }
 
 /**
- * Same as [[source]] but suppresses all errors
+ * Same as [[source]] but suppresses all errors and notifications
  */
 //#background
 export async function source_quiet(...args: string[]) {
     try {
-        await source(...args)
+        await source_helper(...args)
     } catch (e) {
         logger.info("Automatic loading of RC file failed.")
     }
@@ -949,7 +956,7 @@ export async function updatenative(interactive = true) {
     }
 
     const tag = IS_BETA ? "master" : TRI_VERSION
-    const update_command = (await config.get("nativeinstallcmd")).replace("%TAG", tag)
+    const update_command = (await config.getAsync("nativeinstallcmd")).replace("%TAG", tag)
     const native_version = await Native.getNativeMessengerVersion()
 
     if (semverCompare(native_version, "0.2.0") < 0) {
@@ -974,7 +981,7 @@ export async function updatenative(interactive = true) {
 //#background
 export async function restart() {
     const profiledir = await Native.getProfileDir()
-    const browsercmd = await config.get("browser")
+    const browsercmd = await config.getAsync("browser")
 
     if ((await browser.runtime.getPlatformInfo()).os === "win") {
         const reply = await Native.winFirefoxRestart(profiledir, browsercmd)
@@ -2190,7 +2197,7 @@ export function urlparent(count = 1) {
         option[key] = config.get(configKey) === "true"
     }
     const regexpString = config.get("urlparentignorepathregexp")
-    const regexpScan = regexpString.match(/^\/(.+)\/([a-z]*?)$/)
+    const regexpScan = /^\/(.+)\/([a-z]*?)$/.exec(regexpString)
     if (regexpString && regexpScan) {
         option["ignorePathRegExp"] = new RegExp(regexpScan[1], regexpScan[2])
     }
@@ -2738,6 +2745,16 @@ export function focusbyid(id: string) {
 //#background_helper
 async function tabIndexSetActive(index: number | string) {
     return tabSetActive(await idFromIndex(index))
+}
+
+/** Switch focus to the other side of the current split view, if it exists */
+//#background
+export async function splitnext() {
+    const tabs = await browser.tabs.query({ currentWindow: true })
+    const splitViewId = tabs.find(tab => tab.active)?.splitViewId
+    if (splitViewId === undefined || splitViewId < 0) return
+    const next = tabs.find(tab => !tab.active && tab.splitViewId === splitViewId)
+    if (next) return tabSetActive(next.id)
 }
 
 /** Switch to the first tab in Firefox's tab order. */
@@ -5322,11 +5339,12 @@ export function getAutocmdEvents() {
  *       ```
 
  * - For webRequest events (AuthRequired, BeforeRedirect, BeforeRequest, BeforeSendHeaders, Completed, ErrorOccured, HeadersReceived, ResponseStarted and SendHeaders): the text of a javascript function that should accept a [details objects specific to the event](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/webRequest#Events) and return a [blocking response](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/webRequest/BlockingResponse). This JavaScript function will run in the background context.
- *     - Example for redirecting from new to old reddit:
+ *     - Example for changing request header:
  *
  *       ```text
- *       autocmd BeforeRequest https://www.reddit.com/r/* (details) => ({redirectUrl: details.url.replace(/^https:\/\/www\./, "https://old.")})
+ *       autocmd BeforeSendHeaders *://*.example.com/* e=>{for(const header of e.requestHeaders){if(header.name.toLowerCase()==="accept-language"){header.value="zh-CN,en-US;q=0.9,en;q=0.8"}}return{requestHeaders:e.requestHeaders}};
  *       ```
+ * __NB:__ the `url` parameter follows very different [rules](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Match_patterns) for webRequests
 
  * For non-webRequest events, magic variables are available which are replaced with the relevant string at runtime:
 
@@ -6279,7 +6297,7 @@ export async function getGotoSelectors(): Promise<Array<{ level: number; y: numb
     let level = 1
     for (const selector of config.get("gotoselector").split(",")) {
         result.push(
-            ...(Array.from(document.querySelectorAll(selector)) as HTMLElement[])
+            ...Array.from(document.querySelectorAll<HTMLElement>(selector))
                 .filter(e => e.innerText)
                 .map(e => ({ level, y: e.getClientRects()[0]?.y, title: e.innerText, selector: DOM.getSelector(e) }))
                 .filter(e => e.y !== undefined),
@@ -6445,7 +6463,7 @@ export function buildFilterConfigs(filters: string[]): Perf.StatsFilterConfig[] 
 //#background
 export async function perfdump(...filters: string[]) {
     const filterconfigs = buildFilterConfigs(filters)
-    const entries = window.tri.statsLogger.getEntries(...filterconfigs)
+    const entries = Perf.statsLogger.getEntries(...filterconfigs)
     console.log(filterconfigs)
     return open("data:application/json;charset=UTF-8," + JSON.stringify(entries))
 }
@@ -6462,7 +6480,7 @@ export async function perfdump(...filters: string[]) {
 export async function perfhistogram(...filters: string[]) {
     const filterconfigs = buildFilterConfigs(filters)
     filterconfigs.push({ kind: "eventType", eventType: "measure" })
-    const entries = window.tri.statsLogger.getEntries(...filterconfigs)
+    const entries = Perf.statsLogger.getEntries(...filterconfigs)
     if (entries.length === 0) {
         return fillcmdline_tmp(3000, "perfhistogram: No samples found.")
     }
@@ -6971,7 +6989,24 @@ export async function extoptions(...optionNameArgs: string[]) {
 }
 
 //#content_helper
-import { Readability } from "@mozilla/readability"
+import Defuddle from "defuddle"
+
+//#background_helper
+let readerCacheWrite = Promise.resolve()
+
+/** @hidden */
+//#background
+export function readerstore(id: string, article: string) {
+    const write = readerCacheWrite.then(async () => {
+        const { readerCache = {} } = await browser.storage.local.get("readerCache")
+        readerCache[id] = article
+        for (const key of Object.keys(readerCache).slice(0, -100))
+            delete readerCache[key]
+        await browser.storage.local.set({ readerCache })
+    })
+    readerCacheWrite = write.catch(() => undefined)
+    return write
+}
 
 /**
  * @hidden
@@ -6980,7 +7015,11 @@ import { Readability } from "@mozilla/readability"
 export async function readerurl(article: any = undefined) {
     if (!article) {
         document.querySelectorAll(".TridactylStatusIndicator").forEach(ind => ind.parentNode.removeChild(ind))
-        article = new Readability(document.cloneNode(true) as any as Document).parse()
+        const { content, title, site, author, image } = new Defuddle(
+            document.cloneNode(true) as Document,
+            { url: window.location.href },
+        ).parse()
+        article = { content, title, site, author, image }
         article["link"] = window.location.href
         article["favicon"] = (await ownTab()).favIconUrl
     }
@@ -6988,7 +7027,7 @@ export async function readerurl(article: any = undefined) {
     const article_encoded = btoa(encodeURIComponent(JSON.stringify(article)))
     if (!(await browserBg.windows.getCurrent()).incognito) {
         const article_uuid = uuidv4()
-        await set("reader_articles." + article_uuid, article_encoded)
+        await readerstore(article_uuid, article_encoded)
         hash = article_uuid
     } else {
         hash = article_encoded
@@ -7000,6 +7039,8 @@ export async function readerurl(article: any = undefined) {
  * Open the current page as an article in reader view for easier reading. Flags `--tab` and `--window` open the article in new tabs and windows respectively.
  *
  * Article content is sanitised and displayed in a sandboxed frame where scripts are disabled. Remote images and media may make cross-site authenticated requests, which could technically be exploitable to submit GET requests as a logged-in user, but I think the likelihood of anyone doing this and relying on you putting their website into reader mode is vanishingly small.
+ *
+ * Up to 100 articles remain in local storage to allow restoration after a browser restart. Due to Firefox restrictions, they cannot be cleared through the Firefox 'clear history' menu. See [[sanitise]] for how to clear our local storage (alongside config, etc).
  *
  * Use `:reader --old` to use Firefox's built-in reader mode, which Tridactyl can't run on.
  *

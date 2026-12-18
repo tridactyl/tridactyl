@@ -52,6 +52,9 @@ export function o(object) {
 }
 
 /** @hidden */
+const isObject = (x: any) => typeof x === "object" && x !== null
+
+/** @hidden */
 // "Import" is a reserved word so this will have to do
 function schlepp(settings) {
     Object.assign(USERCONFIG, settings)
@@ -161,15 +164,15 @@ export class default_config {
      * exmaps contains all of the bindings for the command line.
      * You can of course bind regular ex commands but also [editor functions](/static/docs/modules/_src_lib_editor_.html) and [commandline-specific functions](/static/docs/modules/_src_commandline_frame_.html).
      */
-    exmaps = {
+    exmaps: Record<string, string> = {
         "<Enter>": "ex.accept_line",
         "<C-Enter>": "ex.execute_ex_on_completion",
         "<C-j>": "ex.accept_line",
         "<C-m>": "ex.accept_line",
         "<Escape>": "ex.hide_and_clear",
         "<C-[>": "ex.hide_and_clear",
-        "<ArrowUp>": "ex.prev_history_or_completion",
-        "<ArrowDown>": "ex.next_history_or_completion",
+        "<ArrowUp>": "ex.prev_history", // prev_history_or_completion is extremely annoying to use when autoselect is enabled
+        "<ArrowDown>": "ex.next_history",
         "<PageUp>": "ex.prev_completion 15",
         "<PageDown>": "ex.next_completion 15",
         "<S-Delete>": "ex.execute_ex_on_completion_args tabclose",
@@ -199,7 +202,7 @@ export class default_config {
      *
      * They consist of key sequences mapped to ex commands.
      */
-    ignoremaps = {
+    ignoremaps: Record<string, string> = {
         "<S-Insert>": "mode normal",
         "<AC-Escape>": "mode normal",
         "<AC-`>": "mode normal",
@@ -214,7 +217,7 @@ export class default_config {
      *
      * They consist of key sequences mapped to ex commands.
      */
-    imaps = {
+    imaps: Record<string, string> = {
         "<Escape>": "composite unfocus | mode normal",
         "<C-[>": "composite unfocus | mode normal",
         "<C-i>": "editor",
@@ -231,7 +234,7 @@ export class default_config {
      *
      * They consist of key sequences mapped to ex commands.
      */
-    inputmaps = {
+    inputmaps: Record<string, string> = {
         "<Tab>": "focusinput -n",
         "<S-Tab>": "focusinput -N",
         /**
@@ -258,7 +261,7 @@ export class default_config {
      *
      * They consist of key sequences mapped to ex commands.
      */
-    nmaps = {
+    nmaps: Record<string, string> = {
         "<A-p>": "pin",
         "<A-m>": "mute toggle",
         "<F1>": "help",
@@ -325,6 +328,10 @@ export class default_config {
         K: "tabnext",
         gt: "tabnext_gt",
         gT: "tabprev",
+        gsh: "splitnext", // c-w w is reserved for closing windows
+        gsl: "splitnext",
+        gsw: "splitnext",
+        // let's keep gss for making a split once we're allowed
         // "<c-n>": "tabnext_gt", // c-n is reserved for new window
         // "<c-p>": "tabprev",
         "g^": "tabfirst",
@@ -426,7 +433,7 @@ export class default_config {
         "`": "gobble 1 markjump",
     }
 
-    vmaps = {
+    vmaps: Record<string, string> = {
         "<Escape>":
             "composite js tri.dom.getSelection().empty(); mode normal; hidecmdline",
         "<C-[>":
@@ -435,29 +442,29 @@ export class default_config {
         "#": "composite js document.location + '#:~:text=' + encodeURIComponent(tri.dom.getSelection().toString()) | clipboard yank",
         s: "composite js tri.dom.getSelection().toString() | fillcmdline open search",
         S: "composite js tri.dom.getSelection().toString() | fillcmdline tabopen search",
-        l: `js
+        l: `js -d@
             const sel = tri.dom.getSelection();
-            tri.visual.extendByCharacter(sel, "forward");
-        `,
-        h: `js
+            for (let i = 0; i < (JS_ARGS[1] || 1); i++) tri.visual.extendByCharacter(sel, "forward");
+        @`,
+        h: `js -d@
             const sel = tri.dom.getSelection();
-            tri.visual.extendByCharacter(sel, "backward");
-        `,
-        e: 'js tri.dom.getSelection().modify("extend","forward","word")',
-        w: "js tri.visual.extendByWord(tri.dom.getSelection())",
-        b: 'js let s=tri.dom.getSelection(); s.modify("extend","backward","character"); s.modify("extend","backward","word"); s.modify("extend","forward","character")',
-        j: 'js tri.dom.getSelection().modify("extend","forward","line")',
+            for (let i = 0; i < (JS_ARGS[1] || 1); i++) tri.visual.extendByCharacter(sel, "backward");
+        @`,
+        e: 'js -d@ for (let i = 0; i < (JS_ARGS[1] || 1); i++) tri.dom.getSelection().modify("extend","forward","word") @',
+        w: "js -d@ for (let i = 0; i < (JS_ARGS[1] || 1); i++) tri.visual.extendByWord(tri.dom.getSelection()) @",
+        b: 'js -d@ let s=tri.dom.getSelection(); for (let i = 0; i < (JS_ARGS[1] || 1); i++) { s.modify("extend","backward","character"); s.modify("extend","backward","word"); s.modify("extend","forward","character"); } @',
+        j: 'js -d@ for (let i = 0; i < (JS_ARGS[1] || 1); i++) tri.dom.getSelection().modify("extend","forward","line") @',
         q: "composite js tri.dom.getSelection().toString() | text2qr --timeout 5",
         // "j": 'js document.getSelection().modify("extend","forward","paragraph")', // not implemented in Firefox
-        k: 'js tri.dom.getSelection().modify("extend","backward","line")',
+        k: 'js -d@ for (let i = 0; i < (JS_ARGS[1] || 1); i++) tri.dom.getSelection().modify("extend","backward","line") @',
         $: 'js tri.dom.getSelection().modify("extend","forward","lineboundary")',
         "0": 'js tri.dom.getSelection().modify("extend","backward","lineboundary")',
-        "=": "js let s = tri.dom.getSelection(); let n = s.anchorNode.parentNode; let r = n.ownerDocument.createRange(); s.removeAllRanges(); r.selectNodeContents(n); s.addRange(r)",
+        "=": "js -d@ let s = tri.dom.getSelection(); for (let i = 0; i < (JS_ARGS[1] || 1); i++) { let n = s.anchorNode.parentNode; let r = n.ownerDocument.createRange(); s.removeAllRanges(); r.selectNodeContents(n); s.addRange(r); } @",
         o: "js tri.visual.reverseSelection(tri.dom.getSelection())",
         "🕷🕷INHERITS🕷🕷": "nmaps",
     }
 
-    hintmaps = {
+    hintmaps: Record<string, string> = {
         "<Backspace>": "hint.popKey",
         "<Escape>": "hint.reset",
         "<C-[>": "hint.reset",
@@ -475,7 +482,7 @@ export class default_config {
      * Browser-wide binds accessible in all modes and on pages where Tridactyl "cannot run".
      * <!-- Note to developers: binds here need to also be listed in manifest.json -->
      */
-    browsermaps = {
+    browsermaps: Record<string, string> = {
         "<C-,>": "escapehatch",
         "<C-6>": "tab #",
         // "<CS-6>": "tab #", // banned by e2e tests
@@ -698,7 +705,7 @@ export class default_config {
      *
      * You can make a new one with `command alias ex-command`.
      */
-    exaliases = {
+    exaliases: Record<string, string> = {
         alias: "command",
         au: "autocmd",
         aucon: "autocontain",
@@ -1336,10 +1343,41 @@ export class default_config {
      * General completions options - NB: options are set according to our internal completion source name - see - `src/completions/[name].ts` in the Tridactyl source.
      */
     completions = {
+        Theme: {
+            insertcompletion: "false",
+            autoselect: "true",
+        },
+        Extensions: {
+            insertcompletion: "false",
+            autoselect: "true",
+        },
+        Help: {
+            insertcompletion: "false",
+            autoselect: "true",
+        },
+        Apropos: {
+            insertcompletion: "false",
+            autoselect: "true",
+        },
+        Window: {
+            insertcompletion: "false",
+            autoselect: "true",
+        },
+        Container: {
+            insertcompletion: "false",
+            autoselect: "true",
+        },
+        Find: {
+            /** Allow ex.insert_character_or_completion to insert the selected completion. */
+            insertcompletion: "false",
+            autoselect: "true",
+        },
         Goto: {
+            insertcompletion: "false",
             autoselect: "true",
         },
         Tab: {
+            insertcompletion: "false",
             /**
              * Whether to automatically select the closest matching completion
              */
@@ -1355,21 +1393,27 @@ export class default_config {
             statusstylepretty: "false",
         },
         TabAll: {
+            insertcompletion: "false",
             autoselect: "true",
         },
         TabGroup: {
+            insertcompletion: "false",
             autoselect: "true",
         },
         Rss: {
+            insertcompletion: "true",
             autoselect: "true",
         },
         Bmark: {
+            insertcompletion: "false",
             autoselect: "true",
         },
         History: {
+            insertcompletion: "true",
             autoselect: "false",
         },
         Sessions: {
+            insertcompletion: "false",
             autoselect: "true",
         },
     }
@@ -1529,31 +1573,26 @@ export class default_config {
         overlay: "none",
         overlayoutline: "none",
     }
-
-    /**
-     * Internal temporary storage for :reader, mapping UUIDs to base64 encoded html strings of articles
-     */
-    reader_articles: { [id: string]: string } = {}
 }
 
-const platform_defaults = {
+const platform_defaults: Partial<Record<browser.runtime.PlatformOs, DeepPartial<default_config>>> = {
     win: {
         browsermaps: {
             "<C-6>": null,
             "<A-6>": "buffer #",
-        } as unknown, // typescript doesn't like me adding new binds like this
+        },
         nmaps: {
             "<C-6>": "buffer #",
-        } as unknown,
+        },
         imaps: {
             "<C-6>": "buffer #",
-        } as unknown,
+        },
         inputmaps: {
             "<C-6>": "buffer #",
-        } as unknown,
+        },
         ignoremaps: {
             "<C-6>": "buffer #",
-        } as unknown,
+        },
 
         nativeinstallcmd: `powershell -ExecutionPolicy Bypass -NoProfile -Command "\
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12;\
@@ -1572,9 +1611,10 @@ Remove-Item '%TEMP%/tridactyl_installnative.ps1'"`,
             ";c": 'hint -F e => { const pos = tri.dom.getAbsoluteCentre(e); tri.excmds.exclaim_quiet("xdotool mousemove --sync " + window.devicePixelRatio * pos.x + " " + window.devicePixelRatio * pos.y + "; xdotool click 3")}',
             ";:": 'hint -F e => { const pos = tri.dom.getAbsoluteCentre(e); tri.excmds.exclaim_quiet("xdotool mousemove --sync " + window.devicePixelRatio * pos.x + " " + window.devicePixelRatio * pos.y)}',
             ";X": 'hint -F e => { const pos = tri.dom.getAbsoluteCentre(e); tri.excmds.exclaim_quiet("xdotool mousemove --sync " + window.devicePixelRatio * pos.x + " " + window.devicePixelRatio * pos.y + "; xdotool keydown ctrl+shift; xdotool click 1; xdotool keyup ctrl+shift")}',
-        } as unknown,
+            ";n": 'hint -F e => { const pos = tri.dom.getAbsoluteCentre(e); tri.excmds.exclaim_quiet("xdotool mousemove --sync " + window.devicePixelRatio * pos.x + " " + window.devicePixelRatio * pos.y + "; xdotool click 3; xdotool key m")}',
+        },
     },
-} as Record<browser.runtime.PlatformOs, default_config>
+}
 
 /**
  * Key codes for printable keys for [[keyboardlayoutforce]], lower and upper register.
@@ -2036,7 +2076,7 @@ export const mergeDeepCull = R.pipe(mergeDeep, removeNull)
 export const DEFAULTS = mergeDeepCull(
     o(new default_config()),
     platform_defaults[platform.getPlatformOs()],
-)
+) as default_config
 
 /** Given an object and a target, extract the target if it exists, else return undefined
 
@@ -2056,7 +2096,12 @@ export function getDeepProperty(obj, target: string[]) {
     } else {
         if (obj === undefined || obj === null) return obj
         if (obj["🕷🕷INHERITS🕷🕷"] !== undefined) {
-            return mergeDeep(get(obj["🕷🕷INHERITS🕷🕷"]), obj)
+            // Key matching uses iteration order when distinct bindings match the same event.
+            return Object.assign(
+                o({}),
+                obj,
+                mergeDeep(get(obj["🕷🕷INHERITS🕷🕷"]), obj),
+            )
         } else {
             return obj
         }
@@ -2132,7 +2177,7 @@ export function getURL(url: string, target: string[]) {
                         conf.subconfigs[curKey],
                         target,
                     )
-                    if (acc instanceof Object && curVal instanceof Object)
+                    if (isObject(acc) && isObject(curVal))
                         return mergeDeep(acc, curVal)
                     return curVal
                 }, undefined as any)
@@ -2151,6 +2196,8 @@ export function getURL(url: string, target: string[]) {
     defaults, if one exists, else undefined.
     @hidden
  */
+export function get<K extends keyof default_config>(key: K): default_config[K]
+export function get(target_typed?: keyof default_config, ...target: string[]): any
 export function get(target_typed?: keyof default_config, ...target: string[]) {
     if (target_typed === undefined) {
         target = []
@@ -2204,6 +2251,8 @@ export async function getAsyncDynamic(...target: string[]) {
     This is useful if you are a content script and you've just been loaded.
     @hidden
  */
+export function getAsync<K extends keyof default_config>(key: K): Promise<default_config[K]>
+export function getAsync(target_typed?: keyof default_config, ...target: string[]): Promise<any>
 export async function getAsync(
     target_typed?: keyof default_config,
     ...target: string[]
@@ -2306,8 +2355,9 @@ export function unsetURL(pattern, ...target) {
 export async function unset(...target) {
     if (IN_BACKGROUND && EXCLUSIVE_PENDING) await EXCLUSIVE_QUEUE
     if (IN_BACKGROUND && !INITIALISED) await getAsync()
-    const parent = getDeepProperty(USERCONFIG, target.slice(0, -1))
-    if (parent !== undefined) delete parent[target[target.length - 1]]
+    // Use the stored object, not the copy returned by inheritance.
+    const parent = R.path(target.slice(0, -1), USERCONFIG)
+    if (parent != null) delete parent[target[target.length - 1]]
     if (!IN_BACKGROUND) return mutateInBackground("unset", target)
     return save()
 }
