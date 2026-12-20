@@ -382,7 +382,10 @@ export function formatKeysForModeIndicator(
     keys: MinimalKey[],
     mapstrs: Iterable<string> = [],
 ) {
+    if (!keys.length) return ""
     const showDirection = Array.from(mapstrs)
+        // Only a bracket modifier containing D or U can specify a direction.
+        .filter(name => /[du][a-z?]*-/i.test(name))
         .map(parseMapstr)
         .some(({ keyseq, hasExplicitDirection }) =>
             hasExplicitDirection && prefixes(keys, keyseq),
