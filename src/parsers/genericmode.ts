@@ -7,6 +7,6 @@ export function parser(
     keys: keyseq.MinimalKey[],
     allowNumericPrefix = true,
 ): keyseq.ParserResponse {
-    const maps = keyseq.keyMap(conf)
+    const maps = keyseq.keyMap(conf, keys)
     return keyseq.parse(keys, maps, allowNumericPrefix)
 }
