@@ -272,10 +272,12 @@ function* ParserController() {
                 } else {
                     keyEvents = response.keys
                     // show current keyEvents as a suffix of the contentState
-                    const suffix = formatKeysForModeIndicator(
-                        keyEvents,
-                        mapstrsForMode(contentState.mode),
-                    )
+                    const suffix = keyEvents.length
+                        ? formatKeysForModeIndicator(
+                              keyEvents,
+                              mapstrsForMode(contentState.mode),
+                          )
+                        : ""
                     if (previousSuffix !== suffix) {
                         contentState.suffix = suffix
                         previousSuffix = suffix

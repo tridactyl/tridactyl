@@ -2141,6 +2141,23 @@ export function mergeDeep(o1, o2) {
     return r
 }
 
+// Cache only pattern matches. Read the current values and priorities on each lookup.
+let matchedURL: string
+const siteMatches = new Map<string, boolean>()
+
+function matchesSite(url: string, pattern: string) {
+    if (url !== matchedURL) {
+        siteMatches.clear()
+        matchedURL = url
+    }
+    const cached = siteMatches.get(pattern)
+    if (cached !== undefined) return cached
+    const matches = url.match(pattern) !== null
+    // Limit retention when a script changes site rules on a long-lived page.
+    if (siteMatches.size < 512) siteMatches.set(pattern, matches)
+    return matches
+}
+
 /** @hidden
  * Gets a site-specific setting.
  */
@@ -2153,7 +2170,7 @@ export function getURL(url: string, target: string[]) {
                 // Keep only the ones that have a match
                 .filter(
                     k =>
-                        url.match(k) &&
+                        matchesSite(url, k) &&
                         getDeepProperty(conf.subconfigs[k], target) !==
                             undefined,
                 )
