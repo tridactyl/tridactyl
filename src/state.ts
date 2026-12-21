@@ -13,7 +13,6 @@
 import Logger from "@src/lib/logging"
 import * as messaging from "@src/lib/messaging"
 import { notBackground } from "@src/lib/webext"
-import * as R from "ramda"
 
 const logger = new Logger("state")
 
@@ -107,7 +106,7 @@ const state = new Proxy(overlay, {
                 return false
             }
             browser.storage.local.set({
-                state: R.pick(PERSISTENT_KEYS, target),
+                state: Object.fromEntries(PERSISTENT_KEYS.map(k => [k, target[k]])),
             })
         }
         return true

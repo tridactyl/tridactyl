@@ -16,7 +16,6 @@
  * Intrepid Tridactyl users: this page is how Tridactyl arranges and manages its settings internally. To view your own settings, use `:viewconfig` and `:viewconfig --user`. To understand how to set settings, see `:help set`.
  *
  */
-import * as R from "ramda"
 import * as binding from "@src/lib/binding"
 import * as platform from "@src/lib/platform"
 import { DeepPartial } from "tsdef"
@@ -24,14 +23,15 @@ import { DeepPartial } from "tsdef"
 /* Remove all nulls from objects recursively
  * NB: also applies to arrays
  */
-const removeNull = R.when(
-    R.is(Object),
-    R.pipe(
-        // Ramda gives an error here without the any
-        R.reject(val => val === null) as any,
-        R.map(a => removeNull(a)),
-    ),
-)
+function removeNull(value) {
+    if (value === null || typeof value !== "object") return value
+    if (Array.isArray(value)) return value.filter(v => v !== null).map(removeNull)
+    return Object.fromEntries(
+        Object.entries(value)
+            .filter(([, v]) => v !== null)
+            .map(([k, v]) => [k, removeNull(v)]),
+    )
+}
 
 /** @hidden */
 const CONFIGNAME = "userconfig"
@@ -2062,7 +2062,7 @@ export const keyboardlayouts = {
 /** @hidden
  * Merges two objects and removes all keys with null values at all levels
  */
-export const mergeDeepCull = R.pipe(mergeDeep, removeNull)
+export const mergeDeepCull = (a, b) => removeNull(mergeDeep(a, b))
 
 /** @hidden */
 export const DEFAULTS = mergeDeepCull(
@@ -2348,7 +2348,7 @@ export async function unset(...target) {
     if (IN_BACKGROUND && EXCLUSIVE_PENDING) await EXCLUSIVE_QUEUE
     if (IN_BACKGROUND && !INITIALISED) await getAsync()
     // Use the stored object, not the copy returned by inheritance.
-    const parent = R.path(target.slice(0, -1), USERCONFIG)
+    const parent = target.slice(0, -1).reduce((obj, key) => obj?.[key], USERCONFIG)
     if (parent != null) delete parent[target[target.length - 1]]
     if (!IN_BACKGROUND) return mutateInBackground("unset", target)
     return save()
@@ -2591,10 +2591,9 @@ export async function update(useCurrentConfig = false) {
         case "1.8": {
             const updateSetting = mapObj => {
                 if (!mapObj) return mapObj
-                return R.map(val => {
-                    if (val === "") return null
-                    return val
-                }, mapObj)
+                return Object.fromEntries(
+                    Object.entries(mapObj).map(([k, v]) => [k, v === "" ? null : v]),
+                )
             }
             ;[
                 "nmaps",
