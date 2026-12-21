@@ -2381,6 +2381,13 @@ export async function clear(scope: "local" | "config" = "local") {
     notifyChangeListeners(old, USERCONFIG)
 }
 
+// Apply background changes that must take effect before storage.onChanged.
+const beforeSave = new Set<() => void>()
+
+export function addBeforeSaveListener(listener: () => void) {
+    beforeSave.add(listener)
+}
+
 /** Save the config back to storage API.
 
     Config is not synchronised between different instances of this module until
@@ -2392,6 +2399,7 @@ export async function save() {
     const settingsobj = o({})
     settingsobj[CONFIGNAME] = structuredClone(USERCONFIG)
     if (IN_BACKGROUND) {
+        beforeSave.forEach(listener => listener())
         settingsobj[CONFIG_WRITE] = WRITE_SESSION + ++WRITE_ID
         PENDING_WRITES.add(settingsobj[CONFIG_WRITE])
     }
