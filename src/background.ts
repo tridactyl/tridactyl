@@ -94,9 +94,26 @@ browser.windows.onFocusChanged.addListener(windowId => {
     updateContentLocation(windowId)
 })
 
-browser.proxy.onRequest.addListener(Proxy.onRequestListener, {
-    urls: ["<all_urls>"],
-})
+function updateProxyListener() {
+    // Keep the startup listener until the stored configuration is available.
+    const { proxies, subconfigs } = config.USERCONFIG
+    const needed =
+        !config.INITIALISED ||
+        Object.keys(proxies ?? {}).length > 0 ||
+        Object.keys(subconfigs ?? {}).some(k => subconfigs[k]?.proxies)
+    const requests = browser.proxy.onRequest
+    if (needed === requests.hasListener(Proxy.onRequestListener)) return
+    if (needed) {
+        requests.addListener(Proxy.onRequestListener, { urls: ["<all_urls>"] })
+    } else {
+        requests.removeListener(Proxy.onRequestListener)
+    }
+}
+updateProxyListener()
+config.getAsync("proxies").then(updateProxyListener)
+config.addBeforeSaveListener(updateProxyListener)
+config.addChangeListener("proxies", updateProxyListener)
+config.addChangeListener("subconfigs", updateProxyListener)
 
 /**
  * Declare Tab Event Listeners
