@@ -631,8 +631,8 @@ let KEYMAP_CACHE = {}
 /**
  * Return a "*maps" config converted into sequences of minimalkeys (e.g. "nmaps")
  */
-export function keyMap(conf): KeyMap {
-    if (KEYMAP_CACHE[conf]) return KEYMAP_CACHE[conf]
+export function keyMap(conf, keys?: MinimalKey[]): KeyMap {
+    if (KEYMAP_CACHE[conf]) return KEYMAP_CACHE[conf](keys)
 
     // Fail silently and pass keys through to page if Tridactyl hasn't loaded yet
     if (!config.INITIALISED) return new Map()
@@ -643,10 +643,24 @@ export function keyMap(conf): KeyMap {
             "No binds defined for this mode. Reload page with <C-r> and add binds, e.g. :bind --mode=[mode] <Esc> mode normal",
         )
 
-    // Convert to KeyMap
-    const maps = new Map(Object.entries(mapobj))
-    KEYMAP_CACHE[conf] = mapstrMapToKeyMap(maps)
-    return KEYMAP_CACHE[conf]
+    const bindings = Object.entries(mapobj)
+    const parsed = new Map<string, MinimalKey[]>()
+    KEYMAP_CACHE[conf] = (input?: MinimalKey[]) => {
+        const result: KeyMap = new Map()
+        const starts = input && new Set(input.map(key => key.key))
+        for (const [name, target] of bindings) {
+            if (starts && name && !starts.has(name[0])) {
+                if (name[0] !== "<") continue
+                // Weirder bracket expressions go to full-fat parser
+                const first = /^<(?:[acmsudr]{1,4}-)?([^\s<>-]+)>/i.exec(name)
+                if (first && !starts.has(expandAliases(first[1]))) continue
+            }
+            if (!parsed.has(name)) parsed.set(name, mapstrToKeyseq(name))
+            result.set(parsed.get(name), target)
+        }
+        return result
+    }
+    return KEYMAP_CACHE[conf](keys)
 }
 
 // }}}
