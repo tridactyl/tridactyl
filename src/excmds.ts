@@ -118,14 +118,6 @@ import * as controller from "@src/lib/controller"
 //#content_helper
 import { keyMuncher as KEY_MUNCHER, startBufferingPageKeys } from "@src/content/controller_content"
 
-/**
- * Used to store the types of the parameters for each excmd for
- * self-documenting functionality.
- *
- * @hidden
- */
-export const cmd_params = new Map<string, Map<string, string>>()
-
 /** @hidden */
 const logger = new Logging.Logger("excmd")
 
