@@ -6647,9 +6647,6 @@ export async function extoptions(...optionNameArgs: string[]) {
     return winopen("-popup", selectedExtension.optionsUrl)
 }
 
-//#content_helper
-import Defuddle from "defuddle"
-
 //#background_helper
 let readerCacheWrite = Promise.resolve()
 
@@ -6673,6 +6670,9 @@ export function readerstore(id: string, article: string) {
 //#content_helper
 export async function readerurl(article: any = undefined) {
     if (!article) {
+        const { default: Defuddle }: typeof import("defuddle") = await import(
+            browser.runtime.getURL("defuddle.js")
+        )
         document.querySelectorAll(".TridactylStatusIndicator").forEach(ind => ind.parentNode.removeChild(ind))
         const { content, title, site, author, image } = new Defuddle(
             document.cloneNode(true) as Document,
