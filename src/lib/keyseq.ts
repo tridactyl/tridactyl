@@ -692,14 +692,31 @@ function numericPrefixToExstrSuffix(numericPrefix: MinimalKey[]) {
     }
 }
 
+const pressedKeys = new Map<string, MinimalKey>()
+
 /**
  * Convert keyboardEvent to internal type MinimalKey
  * for further use. Key is obtained through layout-independent
  * code if config says so.
+ *
+ * A keyup gets the key and modifiers of its keydown: if Shift is released
+ * first, the browser reports e.g. the keyup of `;` as `,` on a German layout.
  */
 export function minimalKeyFromKeyboardEvent(
     keyEvent: TrustedKeyboardEvent,
 ): MinimalKey {
+    const pressed = pressedKeys.get(keyEvent.code)
+    if (keyEvent.type === "keyup" && pressed) {
+        pressedKeys.delete(keyEvent.code)
+        return new MinimalKey(pressed.key, { ...pressed, keyup: true })
+    }
+    const key = translateKeyboardEvent(keyEvent)
+    if (keyEvent.type === "keydown" && !keyEvent.repeat && keyEvent.code)
+        pressedKeys.set(keyEvent.code, key)
+    return key
+}
+
+function translateKeyboardEvent(keyEvent: TrustedKeyboardEvent): MinimalKey {
     const modifiers = {
         altKey: keyEvent.altKey,
         ctrlKey: keyEvent.ctrlKey,
