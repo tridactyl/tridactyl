@@ -261,13 +261,9 @@ let commandSession = { pending: 0, queue: [Promise.resolve()] }
 const nativeInsertFallbacks = new Map<object, () => boolean>()
 
 /** @hidden **/
-commandline_state.clInput.addEventListener(
-    "keydown",
-    guarded(keyevent => {
-        logger.debug(
-            "commandline_frame clInput keydown event listener",
-            keyevent,
-        )
+for (const type of ["keydown", "keyup"]) {
+    commandline_state.clInput.addEventListener(type, guarded(keyevent => {
+        logger.debug("commandline_frame clInput", keyevent)
         const session = commandSession
         commandline_state.keyEvents.push(minimalKeyFromKeyboardEvent(keyevent))
         const response = keyParser(commandline_state.keyEvents)
@@ -283,6 +279,7 @@ commandline_state.clInput.addEventListener(
               ? keyevent.key
               : undefined
         const insertCharacterNatively =
+            keyevent.type === "keydown" &&
             args.length === 0 &&
             keyevent.key.length === 1 &&
             !(keyevent.altKey || keyevent.ctrlKey || keyevent.metaKey) &&
@@ -291,7 +288,7 @@ commandline_state.clInput.addEventListener(
         if (response.isMatch && !insertCharacterNatively) {
             keyevent.preventDefault()
             keyevent.stopImmediatePropagation()
-        } else {
+        } else if (keyevent.type === "keydown") {
             // Ideally, all keys that aren't explicitly bound to an ex command
             // should be bound to a "self-insert" command that would input the
             // key itself. Because it's not possible to generate events as if
@@ -338,9 +335,8 @@ commandline_state.clInput.addEventListener(
         } else {
             commandline_state.keyEvents = response.keys
         }
-    }),
-    true,
-)
+    }), true)
+}
 
 let refreshQueue: Promise<void | void[]> = Promise.resolve()
 export function refresh_completions(exstr: string) {
