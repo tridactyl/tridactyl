@@ -3841,7 +3841,7 @@ function parseNameAndColor(args: string[]) {
  *
  * Tab groups exist only for a single window.
  *
- * For native tab groups (Firefox 137+), also supports setting a color:
+ * For native tab groups (Firefox 139+), also supports setting a color:
  * :tgroupcreate mygroup blue
  *
  */
@@ -4171,7 +4171,7 @@ export async function tgroupabort() {
 }
 
 /**
- * Migrate legacy tab groups to native tab groups (Firefox 137+).
+ * Migrate legacy tab groups to native tab groups (Firefox 139+).
  *
  * This command is only available when the native tab groups API is present.
  * It converts groups stored in browser.sessions to native Firefox groups.
@@ -4180,7 +4180,7 @@ export async function tgroupabort() {
 //#background
 export async function tgroupmigrate() {
     if (!hasNativeTabGroups()) {
-        throw new Error("Native tab groups API not available. Requires Firefox 137+.")
+        throw new Error("Native tab groups API not available. Requires Firefox 139+.")
     }
 
     const failures = await migrateToNativeGroups()
@@ -4196,7 +4196,7 @@ export function tgroupcolors() {
     if (hasNativeTabGroups()) {
         fillcmdline_notrail("Available colors: " + NATIVE_TAB_GROUP_COLORS.join(", "))
     } else {
-        fillcmdline_notrail("Colors only supported with native tab groups (Firefox 137+)")
+        fillcmdline_notrail("Colors only supported with native tab groups (Firefox 139+)")
     }
 }
 
@@ -4214,7 +4214,7 @@ export async function tgroupcollect(...args: string[]) {
     const props = parseNameAndColor(args)
     const name = props.title
     if (!hasNativeTabGroups()) {
-        throw new Error("Native tab groups API not available. Requires Firefox 137+.")
+        throw new Error("Native tab groups API not available. Requires Firefox 139+.")
     }
     const { groups, windowId, tabs } = await nativeGroupState()
     if (groups.some(group => group.title === name)) {
@@ -4304,7 +4304,7 @@ export async function tgroupmovegroup(...nameParts: string[]) {
         throw new Error("Target tab group name is required")
     }
     if (!hasNativeTabGroups()) {
-        throw new Error("Moving tab groups requires native tab groups (Firefox 137+).")
+        throw new Error("Moving tab groups requires native tab groups (Firefox 139+).")
     }
     return moveNativeGroup(name)
 }
