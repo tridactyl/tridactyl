@@ -1,6 +1,6 @@
 {
     "firefox": {
-        "minimumVersion": "121.0",
+        "minimumVersion": "139.0",
         "manifestVersionPath": [
             "applications",
             "gecko",

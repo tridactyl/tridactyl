@@ -53,6 +53,8 @@ Since Tridactyl aims to provide all the features Vimperator and Pentadactyl had,
     -   If you've accidentally closed a tab or window, Tridactyl will let you open it again with the `:undo` command which is bound to `u` by default.
 -   Access browser tabs:
     -   Tridactyl provides a quick tab-switching menu/command with the `:tab` command (bound to `b`). This permission is also required to close, move, and pin tabs, amongst other things.
+-   Manage tab groups (`tabGroups`):
+    -   Tridactyl requires this permission to read, rename, collapse, and move Firefox tab groups. Firefox grants it without a separate prompt.
 -   Access browser activity during navigation:
     -   This is needed for Tridactyl to be able to go back to normal mode every time you open a new page. It is also used for autocommands.
 -   Read the text of all open tabs:

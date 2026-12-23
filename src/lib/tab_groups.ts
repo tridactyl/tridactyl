@@ -2,8 +2,10 @@ import {
     activeTabId,
     activeWindowId,
     browserBg,
+    inContentScript,
     removeActiveWindowValue,
 } from "./webext"
+import { message } from "./messaging"
 import { Logger } from "./logging"
 
 const logger = new Logger("tab_groups")
@@ -23,7 +25,8 @@ export const NATIVE_TAB_GROUP_COLORS = [
 export type TabGroupColor = (typeof NATIVE_TAB_GROUP_COLORS)[number]
 
 export function hasNativeTabGroups(): boolean {
-    return browserBg.tabs?.group !== undefined && browserBg.tabGroups !== undefined
+    // The content-script proxy supplies a function for every API name.
+    return !inContentScript() && browserBg.tabs?.group !== undefined && browserBg.tabGroups !== undefined
 }
 
 export function normalizeColor(
@@ -111,7 +114,7 @@ export async function setNativeGroupCollapsed(
     collapsed: boolean | "toggle",
 ): Promise<string> {
     if (!hasNativeTabGroups()) {
-        throw new Error("Changing group visibility requires native tab groups (Firefox 137+).")
+        throw new Error("Changing group visibility requires native tab groups (Firefox 139+).")
     }
     const windowId = await activeWindowId()
     let group: browser.tabGroups.TabGroup
@@ -322,7 +325,10 @@ export function clearWindowTgroup() {
  * @param id The id of the tab. Use the current tab if not specified.
  *
  */
-export async function tabTgroup(id?: number) {
+export async function tabTgroup(id?: number): Promise<string | undefined> {
+    if (inContentScript()) {
+        return message("tab_groups_background", "tabTgroup", id)
+    }
     if (hasNativeTabGroups()) {
         const tabId = id ?? (await activeTabId())
         try {

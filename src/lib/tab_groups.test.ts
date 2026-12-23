@@ -1,4 +1,6 @@
 import {
+    hasNativeTabGroups,
+    tabTgroup,
     migrateToNativeGroups,
     moveNativeGroup,
     setNativeGroupCollapsed,
@@ -14,6 +16,9 @@ import {
     windowLastTgroup,
 } from "./tab_groups"
 import * as webext from "./webext"
+import { message } from "./messaging"
+
+jest.mock("./messaging", () => ({ message: jest.fn() }))
 
 jest.mock("./webext", () => {
     const mockBrowserBg = {
@@ -47,6 +52,7 @@ jest.mock("./webext", () => {
     }
     return {
         browserBg: mockBrowserBg,
+        inContentScript: jest.fn(),
         activeWindowId: jest.fn().mockResolvedValue(1),
         activeTabId: jest.fn().mockResolvedValue(10),
         removeActiveWindowValue: jest.fn(),
@@ -60,6 +66,28 @@ describe("native tab groups", () => {
         jest.resetAllMocks()
         ;(webext.activeWindowId as jest.Mock).mockResolvedValue(1)
         ;(webext.activeTabId as jest.Mock).mockResolvedValue(10)
+    })
+
+    test("content scripts ask the background for the owning tab's group", async () => {
+        jest.mocked(webext.inContentScript).mockReturnValue(true)
+        jest.mocked(message).mockResolvedValue("Work")
+
+        expect(hasNativeTabGroups()).toBe(false)
+        await expect(tabTgroup(42)).resolves.toBe("Work")
+        expect(message).toHaveBeenCalledWith("tab_groups_background", "tabTgroup", 42)
+        expect(bg.tabs.get).not.toHaveBeenCalled()
+    })
+
+    test("tabs.group alone still uses the saved group for the requested tab", async () => {
+        const groups = bg.tabGroups
+        bg.tabGroups = undefined
+        try {
+            bg.sessions.getTabValue.mockResolvedValue("Legacy")
+            await expect(tabTgroup(42)).resolves.toBe("Legacy")
+            expect(bg.sessions.getTabValue).toHaveBeenCalledWith(42, "tridactyl-tgroup")
+        } finally {
+            bg.tabGroups = groups
+        }
     })
 
     test("setTabTgroup creates new native group directly without temp tab", async () => {
