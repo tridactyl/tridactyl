@@ -2,6 +2,17 @@
 const { Driver, Options, ServiceBuilder } = require("selenium-webdriver/firefox")
 const { readFileSync } = require("fs")
 
+function progress(done, total, start) {
+    if (!process.stderr.isTTY) return
+    const fraction = done / total
+    const bar = "#".repeat(Math.floor(20 * fraction)).padEnd(20, "-")
+    const seconds = Math.ceil((performance.now() - start) * (total - done) / done / 1000)
+    const eta = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`
+    process.stderr.clearLine(0)
+    process.stderr.write(`\r[${bar}] ${Math.floor(100 * fraction)}% ${done}/${total} URLs  ETA ${eta}`)
+    if (done === total) process.stderr.write("\n")
+}
+
 async function seed(binary, profile, size) {
     const pages = JSON.parse(readFileSync(0, "utf8"))
     const options = new Options()
@@ -16,8 +27,10 @@ async function seed(binary, profile, size) {
         await driver.setContext("chrome")
         await driver.manage().setTimeouts({ script: 180000 })
         const epoch = Date.now() - 60000
+        const start = performance.now()
         for (let i = 0; i < size; i += 1000) {
-            await driver.executeScript(async (batch, now, first, last) => {
+            const batch = pages.slice(i, i + 1000)
+            await driver.executeScript(async (batch, now, first) => {
                 const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs")
                 const history = PlacesUtils.history
                 if (first) await history.clear()
@@ -25,12 +38,14 @@ async function seed(binary, profile, size) {
                     url, title,
                     visits: ages.map(age => ({ date: new Date(now - age), transition: history.TRANSITIONS.LINK })),
                 })))
-                if (last) {
-                    const service = Components.classes["@mozilla.org/places/frecency-recalculator;1"]
-                    await service.getService().wrappedJSObject.recalculateAnyOutdatedFrecencies()
-                }
-            }, pages.slice(i, i + 1000), epoch, i === 0, i + 1000 >= size)
+            }, batch, epoch, i === 0)
+            progress(i + batch.length, size, start)
         }
+        console.error("Calculating Firefox frecency scores…")
+        await driver.executeScript(async () => {
+            const service = Components.classes["@mozilla.org/places/frecency-recalculator;1"]
+            await service.getService().wrappedJSObject.recalculateAnyOutdatedFrecencies()
+        })
     } finally {
         await driver.quit()
     }
