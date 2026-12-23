@@ -136,6 +136,17 @@ Building Tridactyl is done with `yarn run build`. This makes yarn run [scripts/b
 
 You can run Tridactyl easily in a temporary Firefox profile with `yarn run run`.
 
+## Test history completions
+
+After `yarn build`, run `yarn runwithhistory` for 100,000 synthetic URLs.
+To select a different size, run `yarn runwithhistory 10000`.
+The script uses `firefox` from your PATH. Set `FIREFOX` to select another executable.
+
+The first run creates a history database in a headless Firefox profile.
+The script caches each size for seven days under `$XDG_CACHE_HOME/tridactyl/history-v1` (default: `~/.cache/tridactyl/history-v1`).
+Each session uses a temporary copy. Try `tnews`, `tgithub` and `tweather`.
+The history contains real domains. Firefox can contact these sites when you open a result.
+
 # Code of conduct
 
 [Queensberry rules](https://en.wikipedia.org/wiki/Marquess_of_Queensberry_Rules).
