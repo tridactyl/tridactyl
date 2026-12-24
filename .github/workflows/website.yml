@@ -36,12 +36,12 @@ jobs:
       - name: Setup Hugo
         uses: peaceiris/actions-hugo@v3
         with:
-          hugo-version: 'latest'
+          hugo-version: '0.173.1'
           extended: true
 
       - name: Setup PostCSS
         run: |
-          yarn global add postcss postcss-cli autoprefixer sass
+          yarn global add postcss postcss-cli autoprefixer sass-embedded
           echo "$(yarn global bin)" >> "$GITHUB_PATH"
 
       - name: Build
@@ -54,6 +54,8 @@ jobs:
             -e 's@="/static@="/build/static@g' \
             -e 's@<script src="/(content|help)\.js"></script>@@g' '{}' +
           cd ../site
+          # Hugo 0.173 uses locale in place of languageCode.
+          sed -i -E 's/^languageCode[[:space:]]*=/locale =/' config.toml
           hugo
           cp -r ../tridactyl/build/ public
       - uses: actions/upload-pages-artifact@v4
