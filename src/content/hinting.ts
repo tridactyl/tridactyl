@@ -1332,13 +1332,15 @@ export async function hintables(
     includeInvisible = false,
 ) {
     if (withjs) DOM.pruneHintworthyJSElems()
+    // The onclick and selector queries can share one shadow tree walk per document.
+    const shadowRoots = withjs ? new Map<Document, ShadowRoot[]>() : undefined
     const jsElems = withjs
         ? Array.from(
               new Set([
                   ...DOM.hintworthy_js_elems,
                   ...DOM.getElemsBySelector("*", [
                       el => Boolean((el as HTMLElement).onclick),
-                  ]),
+                  ], shadowRoots),
               ]),
           )
         : []
@@ -1347,8 +1349,8 @@ export async function hintables(
         : jsElems
     const elems = changeHintablesToLargestChild(
         includeInvisible
-            ? DOM.getElemsBySelector(selectors, [])
-            : ((await DOM.getVisibleElemsBySelector(selectors))),
+            ? DOM.getElemsBySelector(selectors, [], shadowRoots)
+            : await DOM.getVisibleElemsBySelector(selectors, [], [], shadowRoots),
         includeInvisible,
     )
     const hintables: Hintables[] = [{ elements: elems }]
