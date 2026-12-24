@@ -1,5 +1,9 @@
 # Tridactyl changelog
 
+# Unreleased
+
+- Tridactyl now requires Firefox 139 or later and the `tabGroups` permission to manage native tab groups. Run `:tgroupmigrate` to convert existing Tridactyl groups ([#5361](https://github.com/tridactyl/tridactyl/pull/5361)).
+
 # Release 1.25.2 / 2026-12-14
 
 - New features
