@@ -41,7 +41,7 @@ jobs:
 
       - name: Setup PostCSS
         run: |
-          yarn global add postcss postcss-cli autoprefixer
+          yarn global add postcss postcss-cli autoprefixer sass
           echo "$(yarn global bin)" >> "$GITHUB_PATH"
 
       - name: Build
