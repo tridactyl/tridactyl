@@ -946,3 +946,31 @@ testAll(ks.formatKeysForModeIndicator, [
 ])
 
 // }}}
+
+test("keyups match their keydown if a modifier is released first", () => {
+    const parse = (map: string, events: [string, KeyboardEventInit][]) =>
+        ks.parse(
+            events.map(([type, init]) =>
+                ks.minimalKeyFromKeyboardEvent(
+                    new KeyboardEvent(type, init) as ks.TrustedKeyboardEvent,
+                ),
+            ),
+            new Map([[mks(map), "command"]]),
+        ).value
+
+    // ; is Shift+, on a German layout
+    expect(
+        parse(";s", [
+            ["keydown", { key: ";", code: "Comma", shiftKey: true }],
+            ["keyup", { key: ",", code: "Comma" }],
+            ["keydown", { key: "s", code: "KeyS" }],
+        ]),
+    ).toBe("command")
+    expect(
+        parse("<C-o>y", [
+            ["keydown", { key: "o", code: "KeyO", ctrlKey: true }],
+            ["keyup", { key: "o", code: "KeyO" }],
+            ["keydown", { key: "y", code: "KeyY" }],
+        ]),
+    ).toBe("command")
+})
