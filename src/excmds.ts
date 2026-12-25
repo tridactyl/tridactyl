@@ -5062,6 +5062,9 @@ function autocontainPattern(args: string[]) {
  * For example: `autocontain [-{u,s}] pattern container proxy1 proxy2`
  *
  * To assign a proxy and open in no container, use "firefox-default" or "none" as a container name. To override [[proxy]] and use no proxy, use the special proxy 'none' e.g. `autocontain -s whatismyipaddress\.com none none`
+ *
+ * Firefox's own [Enhanced Tracking Protection](https://support.mozilla.org/en-US/kb/enhanced-tracking-protection-firefox-desktop) includes Total Cookie Protection, which keeps cookies separate for each website. If you only use `autocontain` for that, you may not need it. It is still useful for things like using separate accounts.
+ *
  * See also:
  *  - [[proxyadd]]
  *  - [[proxyremove]]
