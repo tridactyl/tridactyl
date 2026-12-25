@@ -4930,7 +4930,7 @@ export function set(key: string, ...values: string[]) {
  */
 //#background
 export function firefoxsyncpull() {
-    return config.pull()
+    return commandsHelper.pullConfigAndSyncBindings()
 }
 
 /**
