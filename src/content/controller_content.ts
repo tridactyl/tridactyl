@@ -137,7 +137,7 @@ class KeyCanceller {
 export const canceller = new KeyCanceller()
 
 let mustBufferPageKeysForClInput = false
-let bufferedPageKeys: string[] = []
+let bufferedPageKeys: [MinimalKey, string][] = []
 let bufferingPageKeysBeginTime: number
 Messaging.addListener(
     "stop_buffering_page_keys",
@@ -335,15 +335,9 @@ export function acceptKey(keyevent: TrustedKeyboardEvent) {
                 bufferingDuration +
                 "ms",
         )
-        const isCharacterKey =
-            keyevent.type === "keydown" &&
-            keyevent.key.length == 1 &&
-            !keyevent.metaKey &&
-            !keyevent.ctrlKey &&
-            !keyevent.altKey &&
-            !keyevent.metaKey
-        if (isCharacterKey) {
-            bufferedPageKeys.push(keyevent.key)
+        if (keyevent.type === "keydown" || keyevent.type === "keyup") {
+            // Bindings use the translated key. Text insertion uses the original.
+            bufferedPageKeys.push([key, keyevent.key])
             logger.debug("Buffering page keys", bufferedPageKeys)
         }
         canceller.push(keyevent)
