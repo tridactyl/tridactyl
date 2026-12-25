@@ -73,6 +73,7 @@
     "pretty": "bash scripts/pretty.sh",
     "run": "web-ext run -s build/ -u 'paste.to'",
     "runwithprofile": "node scripts/runwithprofile.js",
+    "runwithhistory": "python3 scripts/runwithhistory.py",
     "test": "yarn run build && web-ext build --source-dir ./build --overwrite-dest && jest --silent",
     "update-buildsystem": "rm -rf src/node_modules; yarn run clean",
     "watch": "echo 'watch is broken, use build instead'; exit 0;",
