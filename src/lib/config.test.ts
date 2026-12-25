@@ -2,7 +2,7 @@ import { testAll, testAllObject } from "@src/lib/test_utils"
 import { canonicaliseMapstr } from "@src/lib/keyseq"
 import { default_config } from "@src/lib/config"
 import * as tri_config from "@src/lib/config"
-import { zip } from "ramda"
+import { zip } from "@src/lib/itertools"
 
 const tri = { config: tri_config }
 const { getURL, get } = tri.config

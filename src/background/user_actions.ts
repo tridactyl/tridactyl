@@ -5,7 +5,6 @@
  */
 
 import * as excmds from "@src/.excmds_background.generated"
-import * as R from "ramda"
 import * as config from "@src/lib/config"
 import { getTridactylTabs } from "@src/background/meta"
 
@@ -23,10 +22,9 @@ function escapehatch() {
         // If Tridactyl isn't running in any tabs in the current window open a new tab
         if (tridactyl_tabs.length == 0) return excmds.tabopen()
 
-        const best = R.sortBy(
-            tab => Math.abs(tab.index - curr_pos),
-            tridactyl_tabs,
-        )[0]
+        const best = tridactyl_tabs.reduce((a, b) =>
+            Math.abs(a.index - curr_pos) <= Math.abs(b.index - curr_pos) ? a : b,
+        )
 
         if (best.active) {
             return excmds.unfocus()
