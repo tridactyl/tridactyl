@@ -30,11 +30,12 @@ class TabAllCompletionOption
         // pre contains max four uppercase characters for tab status.
         // If statusstylepretty is set to true replace use unicode characters,
         // but keep plain letters in hidden column for completion.
+        const symbols = config.get("completions", "Tab", "statussymbols")
         let preplain = ""
         if (isCurrent) {
-            preplain += "%"
+            preplain += symbols.current
         } else if (isAlternative) {
-            preplain += "#"
+            preplain += symbols.alternate
             this.value = "#"
         }
         let pre = preplain
