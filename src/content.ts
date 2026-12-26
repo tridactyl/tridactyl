@@ -157,6 +157,9 @@ listen(window)
 type FrameElement = HTMLIFrameElement | HTMLFrameElement
 type IframeRoot = Document | ShadowRoot
 let refreshStatusIndicator: (() => void) | undefined
+messaging.addListener("tab_changes", message => {
+    if (message.groupChanged) refreshStatusIndicator?.()
+})
 const observedIframeRoots = new WeakSet<IframeRoot>()
 const iframeObserver = new MutationObserver(mutations => {
     for (const mutation of mutations) {
@@ -420,7 +423,10 @@ function addStatusIndicator() {
         mountStatusIndicator()
     })
 
+    let statusGeneration = 0
+    let groupGeneration = 0
     const updateStatusIndicator: ContentStateChangedCallback = async (property, oldMode, _oldValue, newValue) => {
+        const generation = ++statusGeneration
         let mode = newValue
         let suffix = ""
         let result = ""
@@ -429,6 +435,7 @@ function addStatusIndicator() {
                 mode = oldMode
                 suffix = newValue
             } else if (property === "group") {
+                groupGeneration++
                 mode = oldMode
             }
         }
@@ -455,9 +462,8 @@ function addStatusIndicator() {
             result = mode + " " + suffix
         }
 
-        const tabGroup = await tabTgroup(await webext.ownTabId())
-        if (tabGroup) {
-            result = result + " | " + tabGroup
+        if (contentState.group) {
+            result = result + " | " + contentState.group
         }
         const modeCls = `TridactylMode${result}`
         if (config.get("modeindicatorshowlastex") === "true") {
@@ -471,6 +477,7 @@ function addStatusIndicator() {
             "config",
             modeindicatorshowkeys,
         )
+        if (generation !== statusGeneration) return
         statusIndicatorText.textContent = result
 
         const baseCls = "cleanslate TridactylStatusIndicator"
@@ -486,8 +493,16 @@ function addStatusIndicator() {
         statusIndicator.className =
             `${baseCls} ${privateCls} ${modeCls} ${invisibleCls}`
     }
-    refreshStatusIndicator = () =>
-        updateStatusIndicator("mode", contentState.mode, undefined, contentState.mode)
+    refreshStatusIndicator = async () => {
+        const generation = ++groupGeneration
+        const title = (await tabTgroup(await webext.ownTabId())) ?? ""
+        if (generation !== groupGeneration) return
+        if (title !== contentState.group) {
+            contentState.group = title
+        } else {
+            updateStatusIndicator("mode", contentState.mode, undefined, contentState.mode)
+        }
+    }
     addContentStateChangedListener(updateStatusIndicator)
     controller.setExCmdListener(() => {
         if (config.get("modeindicatorshowlastex") === "true")

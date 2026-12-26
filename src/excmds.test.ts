@@ -567,6 +567,59 @@ describe("native tab group commands", () => {
         })
     })
 
+    test.each(["tgroupmove", "tgroupattach"])("%s refuses pinned tabs", async command => {
+        const tabs = windowTabs(["Work"], [-1, 1])
+        tabs[0].pinned = true
+        await expect(commands[command]("Work")).rejects.toThrow(/unpin/i)
+        expect(group).not.toHaveBeenCalled()
+    })
+
+    test("moving a tab leaves a collapsed destination alone when focus stays behind", async () => {
+        const tabs = windowTabs(["A", "B"], [1, 1, 2])
+        groups.query.mockResolvedValue([{ id: 1, title: "A" }, { id: 2, title: "B", collapsed: true }])
+        group.mockImplementationOnce(async () => (tabs[0].groupId = 2))
+        await commands.tgroupattach("B")
+        expect(browser.tabs.update).toHaveBeenCalledWith(11, { active: true })
+        expect(groups.update).not.toHaveBeenCalledWith(2, { collapsed: false })
+    })
+
+    test.each(["tgroupcollapse", "tgroupexpand", "tgrouptoggle"])("%s resolves # by ID", async command => {
+        windowTabs(["Work", "Work"], [1, 2])
+        await commands[command]("#")
+        expect(groups.update).toHaveBeenCalledWith(2, { collapsed: command !== "tgroupexpand" })
+    })
+
+    test.each([[false, "2"], [true, "2"], [false, "#"]] as const)(
+        "tab lookup (all=%s, key=%s) expands the destination before activation",
+        async (all, key) => {
+            windowTabs(["Work"], [-1, 1])
+            await commands.tab_helper(false, all, key)
+            expect(groups.update).toHaveBeenCalledWith(1, { collapsed: false })
+            expect(browser.tabs.update).toHaveBeenCalledWith(11, { active: true })
+            expect(groups.update.mock.invocationCallOrder[0]).toBeLessThan(
+                jest.mocked(browser.tabs.update).mock.invocationCallOrder[0],
+            )
+        },
+    )
+
+    test("ungrouped navigation includes grouped tabs in the window", async () => {
+        windowTabs(["Work"], [-1, 1, -1])
+        await commands.tabnext()
+        expect(browser.tabs.update).toHaveBeenCalledWith(11, { active: true })
+    })
+
+    test("switch parses a color on creation but prefers an exact title", async () => {
+        windowTabs([], [-1])
+        await commands.tgroupswitch("Team", "Blue")
+        expect(groups.update).toHaveBeenCalledWith(9, { title: "Team", color: "blue" })
+        windowTabs(["Team", "Team Blue"], [1, 2])
+        await commands.tgroupswitch("Team", "Blue")
+        expect(browser.tabs.update).toHaveBeenCalledWith(11, { active: true })
+        windowTabs([], [-1])
+        await commands.tgroupcreate("--", "Team", "Blue")
+        expect(groups.update).toHaveBeenLastCalledWith(9, { title: "Team Blue" })
+    })
+
     test("abort only ungroups native members and propagates Firefox errors", async () => {
         windowTabs(["Work", "Home"], [1, -1, 2])
         const ungroup = jest.fn().mockRejectedValue(new Error("Ungroup failed"))

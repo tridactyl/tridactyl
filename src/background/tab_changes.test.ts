@@ -21,7 +21,7 @@ test("tab change bursts are delivered in order without overlap", async () => {
     await waitForSends(2)
     expect(query).toHaveBeenCalledWith({ active: true })
     expect(send.mock.calls.slice(0, 2)).toEqual(
-        [1, 2].map(id => [id, { type: "tab_changes", command: "priority" }]),
+        [1, 2].map(id => [id, { type: "tab_changes", command: "priority", groupChanged: true }]),
     )
     messageTabChanges("tab_updated")
     expect(send).toHaveBeenCalledTimes(2)
@@ -55,6 +55,7 @@ test("membership-only changes refresh visible completions", async () => {
         expect(send).toHaveBeenCalledWith(10, {
             type: "tab_changes",
             command: "updated",
+            groupChanged: true,
         })
     } finally {
         Object.assign(browser, { tabGroups: original })

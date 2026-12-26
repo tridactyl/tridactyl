@@ -156,12 +156,34 @@ describe("native tab groups", () => {
         "native %s failure cannot fall through to a session write",
         async step => {
             bg.tabs.group.mockResolvedValue(42)
+            bg.tabs.query.mockResolvedValue([{ id: 10, groupId: 42 }])
             const api = step === "group" ? bg.tabs : bg.tabGroups
             api[step].mockRejectedValueOnce(new Error(step))
             await expect(groupNativeTabs(1, [10], { title: "work" })).rejects.toThrow(step)
             expect(bg.sessions.setTabValue).not.toHaveBeenCalled()
+            if (step === "update") expect(bg.tabs.ungroup).toHaveBeenCalledWith([10])
+            else expect(bg.tabs.ungroup).not.toHaveBeenCalled()
         },
     )
+
+    test("a failed rename restores only the moved tab to a surviving source", async () => {
+        bg.tabs.group.mockResolvedValue(42)
+        bg.tabGroups.update.mockRejectedValue(new Error("title failed"))
+        bg.tabs.query.mockResolvedValueOnce([{ id: 10 }, { id: 12 }])
+            .mockResolvedValueOnce([{ id: 11 }])
+        await expect(groupNativeTabs(1, [10], { title: "work" }, 7))
+            .rejects.toThrow("title failed")
+        expect(bg.tabs.group).toHaveBeenLastCalledWith({ tabIds: [10], groupId: 7 })
+    })
+
+    test("moving before # resolves the alternate by ID despite duplicate titles", async () => {
+        bg.tabGroups.query.mockResolvedValue([{ id: 1, title: "A" }, { id: 2, title: "A" }])
+        bg.tabs.query.mockResolvedValue([
+            { index: 0, groupId: 2 }, { index: 1, groupId: 1, active: true },
+        ])
+        await moveNativeGroup("#")
+        expect(bg.tabGroups.move).toHaveBeenCalledWith(1, { index: 0, windowId: 1 })
+    })
 
     describe("migration", () => {
         beforeEach(() => {
@@ -174,6 +196,26 @@ describe("native tab groups", () => {
             bg.tabGroups.query.mockResolvedValue([])
             bg.tabGroups.update.mockResolvedValue({})
             bg.tabs.show.mockResolvedValue(undefined)
+        })
+
+        test("pinned tabs and unrelated same-name groups block migration without losing assignments", async () => {
+            bg.tabs.query.mockResolvedValue([{ id: 10, pinned: true }, { id: 11 }])
+            bg.tabGroups.query.mockResolvedValue([{ id: 7, title: "home" }])
+            const failures = await migrateToNativeGroups()
+            expect(failures.join(" ")).toMatch(/work.*Unpin/)
+            expect(failures.join(" ")).toMatch(/home.*already/)
+            expect(bg.tabs.group).not.toHaveBeenCalled()
+            expect(bg.sessions.removeTabValue).not.toHaveBeenCalled()
+            expect(bg.sessions.removeWindowValue).not.toHaveBeenCalled()
+        })
+
+        test("previously hidden tabs become visible inside a collapsed group", async () => {
+            bg.tabs.query.mockResolvedValueOnce([{ id: 10, hidden: true }])
+                .mockResolvedValue([{ id: 10, groupId: 50, hidden: false }])
+            bg.tabGroups.query.mockResolvedValueOnce([]).mockResolvedValue([{ id: 50, title: "work" }])
+            await expect(migrateToNativeGroups()).resolves.toEqual([])
+            expect(bg.tabGroups.update).toHaveBeenCalledWith(50, { collapsed: true })
+            expect(bg.tabs.show).toHaveBeenCalledWith([10])
         })
 
         test("clears only successfully named, shown and verified groups", async () => {

@@ -112,7 +112,10 @@ export async function setNativeGroupCollapsed(
     }
     const windowId = await activeWindowId()
     let group: browser.tabGroups.TabGroup
-    if (name) {
+    if (name === "#") {
+        group = (await nativeGroupState(windowId)).alternate
+        if (!group) throw new Error("No alternate tab group")
+    } else if (name) {
         group = nativeGroupNamed(await browserBg.tabGroups.query({ windowId }), name)
         if (!group) throw new Error(`No tab group named "${name}"`)
     } else {
@@ -130,12 +133,13 @@ export async function setNativeGroupCollapsed(
 
 /** Move the current native group immediately before the target group in the tab strip. */
 export async function moveNativeGroup(targetName: string): Promise<string> {
-    const { windowId, groups, tabs, current: currentGroup } = await nativeGroupState()
+    const { windowId, groups, tabs, alternate, current: currentGroup } = await nativeGroupState()
     if (!currentGroup) {
         throw new Error("Current tab is not in a tab group")
     }
-    const targetGroup = nativeGroupNamed(groups, targetName)
+    const targetGroup = targetName === "#" ? alternate : nativeGroupNamed(groups, targetName)
     if (!targetGroup) {
+        if (targetName === "#") throw new Error("No alternate tab group")
         throw new Error(`No tab group named "${targetName}"`)
     }
     if (currentGroup.id === targetGroup.id) {
@@ -194,13 +198,29 @@ export async function groupNativeTabs(
     windowId: number,
     tabIds: number[],
     target: number | { title: string; color?: TabGroupColor },
+    sourceGroupId?: number,
 ) {
     if (typeof target === "number") {
         return browserBg.tabs.group({ tabIds, groupId: target })
     }
     const groupId = await browserBg.tabs.group({ tabIds, createProperties: { windowId } })
-    await browserBg.tabGroups.update(groupId, target)
-    return groupId
+    try {
+        await browserBg.tabGroups.update(groupId, target)
+        return groupId
+    } catch (error) {
+        // Only undo our own move. The user may have moved a tab in the meantime.
+        const members = await browserBg.tabs.query({ windowId, groupId })
+        const moved = members.filter(tab => tabIds.includes(tab.id)).map(tab => tab.id)
+        if (moved.length) {
+            if (sourceGroupId !== undefined &&
+                (await browserBg.tabs.query({ windowId, groupId: sourceGroupId })).length) {
+                await browserBg.tabs.group({ tabIds: moved, groupId: sourceGroupId })
+            } else {
+                await browserBg.tabs.ungroup(moved)
+            }
+        }
+        throw error
+    }
 }
 
 /**
@@ -279,6 +299,8 @@ export async function migrateToNativeGroups() {
             try {
                 if (conflicts.has(name))
                     throw new Error("Conflicting split-view assignments")
+                if (members.some(tab => tab.pinned))
+                    throw new Error("Unpin the tabs before migrating this group")
                 const ids = members.map(tab => tab.id)
                 const existing = members.find(
                     tab => tab.groupId !== undefined && tab.groupId !== -1,
@@ -294,9 +316,16 @@ export async function migrateToNativeGroups() {
                         throw new Error("Conflicting native group membership")
                     }
                 } else {
+                    if (groups.some(group => group.title === name))
+                        throw new Error("A native group already has this name")
                     groupId = await groupNativeTabs(windowId, ids, {
                         title: name,
                     })
+                }
+                // Preserve the visibility of inactive legacy groups without
+                // changing the layout of existing native groups on retries.
+                if (!existing && members.every(tab => tab.hidden && !tab.active)) {
+                    await browserBg.tabGroups.update(groupId, { collapsed: true })
                 }
                 await browserBg.tabs.show(ids)
                 migrated.set(name, groupId)

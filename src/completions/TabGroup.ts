@@ -118,7 +118,7 @@ export class TabGroupCompletionSource extends TabCompletionSource {
         for (const tab of tabs) tabsById.get(tab.groupId)?.push(tab)
         return groups.map(group => {
             const groupTabs = tabsById.get(group.id)
-            groupTabs.sort((a, b) => b.lastAccessed - a.lastAccessed)
+            groupTabs.sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0))
             const o = new TabGroupCompletionOption(
                 group.title,
                 groupTabs.length,
