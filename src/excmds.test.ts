@@ -567,6 +567,20 @@ describe("native tab group commands", () => {
         })
     })
 
+    test("abort only ungroups native members and propagates Firefox errors", async () => {
+        windowTabs(["Work", "Home"], [1, -1, 2])
+        const ungroup = jest.fn().mockRejectedValue(new Error("Ungroup failed"))
+        const original = browser.tabs.ungroup
+        Object.assign(browser.tabs, { ungroup })
+        try {
+            await expect(commands.tgroupabort()).rejects.toThrow("Ungroup failed")
+            expect(ungroup).toHaveBeenCalledWith([10, 12])
+            expect(browser.tabs.remove).not.toHaveBeenCalled()
+        } finally {
+            Object.assign(browser.tabs, { ungroup: original })
+        }
+    })
+
     test("ungrouped tabs have no implicit rename or close target", async () => {
         windowTabs(["A", "B"], [1, 2, -1], 2)
         await expect(commands.tgrouprename("C")).rejects.toThrow(

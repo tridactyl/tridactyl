@@ -1,13 +1,6 @@
 import * as Completions from "@src/completions"
 import * as config from "@src/lib/config"
-import {
-    hasNativeTabGroups,
-    nativeGroupState,
-    tgroups,
-    windowTgroup,
-    windowLastTgroup,
-    tgroupTabs,
-} from "@src/lib/tab_groups"
+import { hasNativeTabGroups, nativeGroupState } from "@src/lib/tab_groups"
 import { TabCompletionSource } from "@src/completions/TabBase"
 
 class TabGroupCompletionOption
@@ -143,30 +136,6 @@ export class TabGroupCompletionSource extends TabCompletionSource {
         })
     }
 
-    private async fillLegacyOptions() {
-        const currentGroup = await windowTgroup()
-        const alternateGroup = await windowLastTgroup()
-        const groups = [...(await tgroups())]
-        return Promise.all(
-            groups.map(async group => {
-                const tabs = await tgroupTabs(group)
-                const audible = tabs.some(t => t.audible)
-                tabs.sort((a, b) => b.lastAccessed - a.lastAccessed)
-                const urls = tabs.map(t => t.url)
-                const o = new TabGroupCompletionOption(
-                    group,
-                    tabs.length,
-                    group === currentGroup,
-                    group === alternateGroup,
-                    audible,
-                    urls,
-                )
-                o.state = "normal"
-                return o
-            }),
-        )
-    }
-
     private async updateOptions(exstr = "") {
         const generation = this.beginUpdate()
         this.lastExstr = exstr
@@ -192,12 +161,7 @@ export class TabGroupCompletionSource extends TabCompletionSource {
             return this.updateChain()
         }
 
-        let options: TabGroupCompletionOption[]
-        if (hasNativeTabGroups()) {
-            options = await this.fillNativeOptions()
-        } else {
-            options = await this.fillLegacyOptions()
-        }
+        const options = hasNativeTabGroups() ? await this.fillNativeOptions() : []
         if (!options || !this.isCurrentUpdate(generation)) return
         this.unfilteredOptions = options
         this.options = this.unfilteredOptions
