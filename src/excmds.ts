@@ -3373,28 +3373,15 @@ export async function tabmove(index = "$", tabToMove?: string) {
         return browser.tabs.move(aTab.id, { index: previousTab.index })
     }
     const windowTabs = await browser.tabs.query({ currentWindow: true })
-    const windowPinnedTabs = await browser.tabs.query({ currentWindow: true, pinned: true })
-    const maxPinnedIndex = windowPinnedTabs.length - 1
-
-    let minindex: number
-    let maxindex: number
-
-    if (aTab.pinned) {
-        minindex = 0
-        maxindex = maxPinnedIndex
-    } else {
-        minindex = maxPinnedIndex + 1
-        maxindex = windowTabs.length - 1
-    }
+    const movableTabs = windowTabs.filter(tab => tab.pinned === aTab.pinned)
+    // Don't derive these from tab counts: browsers can have tabs that take up an index but aren't returned by query
+    const minindex = movableTabs[0].index
+    const maxindex = movableTabs[movableTabs.length - 1].index
 
     let newindex: number
-    let relative = false
 
     if (index.startsWith("+") || index.startsWith("-")) {
-        relative = true
-        const visibleTabs = windowTabs.filter(
-            tab => !tab.hidden && tab.pinned === aTab.pinned,
-        )
+        const visibleTabs = movableTabs.filter(tab => !tab.hidden)
         const currentIndex = visibleTabs.findIndex(tab => tab.id === aTab.id)
         const tabCount = visibleTabs.length
         const targetIndex = (currentIndex + Number(index)).mod(tabCount)
@@ -3407,21 +3394,7 @@ export async function tabmove(index = "$", tabToMove?: string) {
         newindex = Number(index) + minindex - 1
     }
 
-    if (newindex > maxindex) {
-        if (relative) {
-            while (newindex > maxindex) {
-                newindex -= maxindex - minindex + 1
-            }
-        } else newindex = maxindex
-    }
-
-    if (newindex < minindex) {
-        if (relative) {
-            while (newindex < minindex) {
-                newindex += maxindex - minindex + 1
-            }
-        } else newindex = minindex
-    }
+    newindex = Math.min(Math.max(newindex, minindex), maxindex)
 
     return browser.tabs.move(aTab.id, { index: newindex })
 }
