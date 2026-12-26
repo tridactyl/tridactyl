@@ -13,27 +13,52 @@ const readerContent =
     document.querySelector<HTMLIFrameElement>("#reader-content")
 const allowedProtocols = new Set(["http:", "https:", "ftp:", "mailto:", "tel:"])
 
+const articleText = () =>
+    readerContent.contentDocument.querySelector("main")?.innerText
 const controls = document.getElementById("reader-speech")
 const listen = controls.querySelector<HTMLButtonElement>("#reader-listen")
 const stop = controls.querySelector<HTMLButtonElement>("#reader-stop")
 const status = controls.querySelector("span")
 const synth = window.speechSynthesis
 let current: SpeechSynthesisUtterance
+let chunks: string[] = []
 
 function updateControls() {
     listen.disabled = !current && !synth?.getVoices().length
     status.textContent = listen.disabled ? "No speech voices available" : ""
-    stop.hidden = !current
-    const action = synth?.paused ? "Resume" : "Pause"
-    listen.textContent = current ? action : "Listen"
+    stop.hidden = !chunks.length
+    const action = !current || synth.paused ? "Resume" : "Pause"
+    listen.textContent = chunks.length ? action : "Listen"
 }
 
-function stopSpeech() {
-    if (current) tts.doAction("stop")
+function readChunk() {
+    if (!synth.getVoices().length) chunks = []
+    current = chunks.length ? tts.readText(chunks[0]) : undefined
+    updateControls()
+    if (!current) return
+    current.onpause = current.onresume = updateControls
+    current.onend = current.onerror = (event: Event) => {
+        if (current !== event.target) return
+        if (event.type === "end") chunks.shift()
+        else chunks = []
+        readChunk()
+        if (event.type === "error") status.textContent = "Speech failed"
+    }
 }
 
-window.addEventListener("tridactyl-tts-stop", () => {
+const stopSpeech = () => chunks.length && tts.doAction("stop")
+window.addEventListener("tridactyl-tts", event => {
+    if (!chunks.length) return
+    const action = (event as CustomEvent<tts.Action>).detail
+    // Firefox's Speech Dispatcher lacks pause. Resume repeats the short chunk.
+    const uri = (current?.voice ?? synth.getVoices()[0])?.voiceURI
+    if (action !== "stop" && !uri?.startsWith("urn:moz-tts:speechd:")) return
+    event.preventDefault()
+    if (action === "stop") chunks = []
+    else if (!current) return action === "pause" ? undefined : readChunk()
+    else if (action === "play") return
     current = undefined
+    synth.cancel()
     updateControls()
 })
 window.addEventListener("pagehide", stopSpeech)
@@ -43,28 +68,10 @@ stop.onclick = () => {
     listen.focus()
 }
 listen.onclick = () => {
-    if (current) return tts.doAction("playpause")
-    const main = readerContent.contentDocument.querySelector("main")
-    const chunks = tts.speechChunks(main.innerText)
-    let index = 0
+    if (chunks.length) return tts.doAction("playpause")
     if (synth.paused) tts.doAction("play")
-    function next() {
-        const text = chunks[index++]
-        current =
-            text && synth.getVoices().length ? tts.readText(text) : undefined
-        updateControls()
-        if (!current) return
-        const utterance = current
-        utterance.onpause = utterance.onresume = updateControls
-        utterance.onend = utterance.onerror = (event: Event) => {
-            if (current !== utterance) return
-            if (event.type === "end") return next()
-            current = undefined
-            updateControls()
-            status.textContent = "Could not read article"
-        }
-    }
-    next()
+    chunks = tts.speechChunks(articleText())
+    readChunk()
 }
 
 async function updatePage() {
@@ -159,8 +166,7 @@ async function updatePage() {
               ? `@import url("${browser.runtime.getURL("static/themes/" + theme + "/" + theme + ".css")}");`
               : (await config.getAsync("customthemes", theme)) || ""
     readerContent.onload = () => {
-        const main = readerContent.contentDocument.querySelector("main")
-        controls.hidden = article.source || !encoded || !main?.innerText.trim()
+        controls.hidden = article.source || !encoded || !articleText()?.trim()
         updateControls()
     }
     readerContent.srcdoc = `<!doctype html><html lang="en" class="TridactylOwnNamespace"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${readerCsp}"><link rel="stylesheet" href="${browser.runtime.getURL("static/css/" + (article.source ? "viewsource.css" : "reader.css"))}"><link rel="stylesheet" href="${browser.runtime.getURL("static/css/content.css")}"><style>${themeCss}</style></head><body id="tridactyl-reader" dir="auto">${headerHtml}<main>${article.content}</main></body></html>`

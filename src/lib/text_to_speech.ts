@@ -56,6 +56,9 @@ export type Action = "stop" | "play" | "pause" | "playpause"
 export function doAction(action: Action): void {
     const synth = window.speechSynthesis
 
+    const options = { detail: action, cancelable: true }
+    const event = new CustomEvent("tridactyl-tts", options)
+    if (location.protocol === "moz-extension:" && !dispatchEvent(event)) return
     switch (action) {
         case "play":
             synth.resume()
@@ -67,7 +70,6 @@ export function doAction(action: Action): void {
             synth.paused ? synth.resume() : synth.pause()
             break
         case "stop":
-            window.dispatchEvent(new Event("tridactyl-tts-stop"))
             synth.cancel()
             break
     }
@@ -86,5 +88,6 @@ export function listVoices(): string[] {
 }
 
 export function speechChunks(text: string) {
-    return text.match(/\S.{0,499}(?=\s|$)|\S.{0,499}/gu) ?? []
+    const chunk = /\S.{0,78}[.!?](?=\s|$)|\S.{0,79}(?=\s|$)|\S.{0,79}/gu
+    return text.match(chunk) ?? []
 }
