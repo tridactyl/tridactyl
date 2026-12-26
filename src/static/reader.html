@@ -9,6 +9,11 @@
         <link rel="stylesheet" href="css/viewsource.css">
     </head>
     <body id="tridactyl-reader-shell" dir="auto">
+        <div id="reader-speech" role="group" aria-label="Read article aloud" hidden>
+            <button id="reader-listen" disabled>Listen</button>
+            <button id="reader-stop" hidden>Stop</button>
+            <span role="status"></span>
+        </div>
         <iframe id="reader-content" sandbox="allow-same-origin allow-top-navigation-by-user-activation allow-popups allow-popups-to-escape-sandbox" title="Article content"></iframe>
     </body>
     <script src="../content.js"></script>
