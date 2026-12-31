@@ -59,6 +59,8 @@ function distance(l1: number, r1: number, l2: number, r2: number): number {
  * */
 class HintState {
     public focusedHint: Hint
+    readonly uppercase = config.get("hintuppercase") === "true"
+    readonly debug = logger.debug
     readonly hud = document.createElement("div")
     readonly hudTranslate = document.createElement("div")
     readonly hintHost = document.createElement("div")
@@ -844,7 +846,7 @@ class Hint {
             this.flag.appendChild(charspan)
         }
         this.flag.className = "TridactylHint"
-        if (config.get("hintuppercase") === "true") {
+        if (modeState.uppercase) {
             this.flag.classList.add("TridactylHintUppercase")
         }
         this.flag.classList.add("TridactylHint" + target.tagName)
@@ -1028,7 +1030,7 @@ function buildHintsSimple(
     for (const hintables of hintablesfiltered) {
         const names = allnames.slice(modeState.hints.length)
         for (const [el, name] of izip(hintables.elements, names)) {
-            logger.debug({ el, name })
+            modeState.debug({ el, name })
             modeState.hintchars += name
             modeState.hints.push(
                 new Hint(el, name, null, onSelect, hintables.hintclasses),
@@ -1085,7 +1087,7 @@ function buildHintsVimperator(
         for (const [el, name] of izip(hintables.elements, names)) {
             let ft = elementFilterableText(el)
             ft = vimpHelper.sanitiseHintText(ft)
-            logger.debug({ el, name, ft })
+            modeState.debug({ el, name, ft })
             modeState.hintchars += name + ft
             modeState.hints.push(
                 new Hint(el, name, ft, onSelect, hintables.hintclasses),
