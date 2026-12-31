@@ -6675,7 +6675,9 @@ export async function readerurl(article: any = undefined) {
         article["favicon"] = (await ownTab()).favIconUrl
     }
     let hash = ""
-    const article_encoded = btoa(encodeURIComponent(JSON.stringify(article)))
+    // The reader calls decodeURIComponent after atob. Only literal percent
+    // signs and non-ASCII text need escaping inside the base64 payload.
+    const article_encoded = btoa(JSON.stringify(article).replace(/[%\u0080-\uFFFF]+/g, encodeURIComponent))
     if (!(await browserBg.windows.getCurrent()).incognito) {
         const article_uuid = uuidv4()
         await readerstore(article_uuid, article_encoded)
