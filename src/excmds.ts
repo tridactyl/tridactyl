@@ -177,7 +177,7 @@ import * as Updates from "@src/lib/updates"
 import * as Extensions from "@src/lib/extension_info"
 import * as webrequests from "@src/background/webrequests"
 import * as commandsHelper from "@src/background/commands"
-import { tgroups, tgroupActivate, setTabTgroup, setWindowTgroup, setTgroups, windowTgroup, windowLastTgroup, tgroupClearOldInfo, tgroupLastTabId, tgroupTabs, clearAllTgroupInfo, tgroupActivateLast, tgroupHandleTabActivated, tgroupHandleTabCreated, tgroupHandleTabAttached, tgroupHandleTabUpdated, tgroupHandleTabRemoved, tgroupHandleTabDetached } from "./lib/tab_groups"
+import { windowTgroup, hasNativeTabGroups, normalizeColor, NATIVE_TAB_GROUP_COLORS, migrateToNativeGroups, nativeGroupState, nativeGroupNamed, groupNativeTabs, activateNativeGroup, cycleNativeGroup, setNativeGroupCollapsed, moveNativeGroup } from "./lib/tab_groups"
 
 ALL_EXCMDS = {
     "": BGSELF,
@@ -664,7 +664,7 @@ export async function nativeopen(...args: string[]) {
         // when it is opened in the current window
         const selecttab = tab => {
             browser.tabs.onCreated.removeListener(selecttab)
-            tabSetActive(tab.id)
+            tabSetActive(tab)
             browser.tabs.move(tab.id, { index })
         }
         browser.tabs.onCreated.addListener(selecttab)
@@ -1046,8 +1046,11 @@ export async function saveas(...args: string[]) {
 
 /** @hidden */
 //#background_helper
-function tabSetActive(id: number) {
-    return browser.tabs.update(id, { active: true })
+async function tabSetActive(tab: browser.tabs.Tab) {
+    if (hasNativeTabGroups() && tab.groupId !== undefined && tab.groupId !== -1) {
+        await browserBg.tabGroups.update(tab.groupId, { collapsed: false })
+    }
+    return browser.tabs.update(tab.id, { active: true })
 }
 
 // }}}
@@ -2736,7 +2739,7 @@ export function focusbyid(id: string) {
 /** @hidden */
 //#background_helper
 async function tabIndexSetActive(index: number | string) {
-    return tabSetActive(await idFromIndex(index))
+    return tabSetActive(await tabFromIndex(index))
 }
 
 /** Switch focus to the other side of the current split view, if it exists */
@@ -2746,19 +2749,19 @@ export async function splitnext() {
     const splitViewId = tabs.find(tab => tab.active)?.splitViewId
     if (splitViewId === undefined || splitViewId < 0) return
     const next = tabs.find(tab => !tab.active && tab.splitViewId === splitViewId)
-    if (next) return tabSetActive(next.id)
+    if (next) return tabSetActive(next)
 }
 
 /** Switch to the first tab in Firefox's tab order. */
 //#background
 export async function tabfirst() {
-    return tabSetActive((await getSortedTabs("default"))[0].id)
+    return tabSetActive((await getSortedTabs("default"))[0])
 }
 
 /** Switch to the last tab in Firefox's tab order. */
 //#background
 export async function tablast() {
-    return tabSetActive((await getSortedTabs("default")).slice(-1)[0].id)
+    return tabSetActive((await getSortedTabs("default")).slice(-1)[0])
 }
 
 /** Switch to the next tab, wrapping round.
@@ -2818,13 +2821,18 @@ export async function tabprev(...args: string[]) {
         "--skip-discarded": false,
     })
     const increment = (parseInt(argOpt._.join(" "), 10) || 1) * (option["--reverse"] ? -1 : 1)
-    return browser.tabs.query({ currentWindow: true, hidden: false }).then(tabs => {
+    return browser.tabs.query({ currentWindow: true, hidden: false }).then(async tabs => {
         if (option["--skip-discarded"]) tabs = tabs.filter(tab => !tab.discarded)
+        // Match :tab numbering. Ungrouped tabs can reach the entire window.
+        const current = tabs.find(tab => tab.active)
+        if (current?.groupId !== undefined && current.groupId !== -1) {
+            tabs = tabs.filter(tab => tab.groupId === current.groupId)
+        }
         tabs.sort((t1, t2) => t1.index - t2.index)
         const curTab = tabs.findIndex(t => t.active)
-        const prevTab = !option["--nowrap"] ? (curTab - increment + tabs.length) % tabs.length : Math.min(Math.max(curTab - increment, 0), tabs.length - 1)
+        const prevTab = !option["--nowrap"] ? (curTab - increment).mod(tabs.length) : Math.min(Math.max(curTab - increment, 0), tabs.length - 1)
         // TODO: add fillcmdline_tmp with details here for --noisy (expect it to show on the wrong tab unless you await it correctly)
-        return browser.tabs.update(tabs[prevTab].id, { active: true })
+        return tabSetActive(tabs[prevTab])
     })
 }
 
@@ -3761,12 +3769,27 @@ export async function recontain(...containerName: string[]) {
 /** @hidden */
 //#background_helper
 // {
-browser.tabs.onCreated.addListener(tgroupHandleTabCreated)
-browser.tabs.onRemoved.addListener(tgroupHandleTabRemoved)
-browser.tabs.onDetached.addListener(tgroupHandleTabDetached)
-browser.tabs.onAttached.addListener(tgroupHandleTabAttached)
-browser.tabs.onActivated.addListener(tgroupHandleTabActivated)
-browser.tabs.onUpdated.addListener(tgroupHandleTabUpdated)
+async function notifyTabGroup(tabId: number, name: string) {
+    try {
+        await Messaging.messageTab(tabId, "excmd_content", "setContentStateGroup", [name])
+    } catch {
+        // The tab may have closed or have no content script.
+    }
+}
+const pendingGroupActivations = new Map<number, browser.tabs._OnActivatedActiveInfo>()
+browser.tabs.onActivated.addListener(async activeInfo => {
+    if (!hasNativeTabGroups()) return
+    const { windowId, tabId } = activeInfo
+    pendingGroupActivations.set(windowId, activeInfo)
+    try {
+        const group = await windowTgroup(windowId)
+        if (pendingGroupActivations.get(windowId) === activeInfo) {
+            await notifyTabGroup(tabId, group ?? "")
+        }
+    } finally {
+        if (pendingGroupActivations.get(windowId) === activeInfo) pendingGroupActivations.delete(windowId)
+    }
+})
 // }
 
 /** @hidden */
@@ -3775,88 +3798,84 @@ export function setContentStateGroup(name: string) {
     contentState.group = name
 }
 
+//#background_helper
+function parseNameAndColor(args: string[]) {
+    const literal = args[0] === "--"
+    if (literal) args = args.slice(1)
+    const color = !literal && args.length > 1 ? normalizeColor(args[args.length - 1]) : undefined
+    const title = (color ? args.slice(0, -1) : args).join(" ")
+    if (!title) throw new Error("Tab group name is required")
+    if (title === "#") throw new Error("Reserved tab group name")
+    return color ? { title, color } : { title }
+}
+
 /**
  * Create a new tab group in the current window. NB: use [[tgroupswitch]] instead
  * in most cases, since it will create non-existent tab groups before switching
  * to them.
  *
- * Tab groups are a way of organizing different groups of related tabs within a
- * single window. Groups allow you to have different named contexts and show
- * only the tabs for a single group at a time.
+ * The first group takes all unpinned, ungrouped tabs. Subsequent groups
+ * start with the current tab if it is unpinned and ungrouped, or a new tab.
  *
- * @param name The name of the tab group to create.
- *
- * If no tab groups exist, set the tab group name for all existing tabs in the
- * window. Otherwise open a new tab and hide all tabs in the old tab group.
- *
- * Tab groups exist only for a single window.
+ * @param args Group name and optional color. `Team Blue` colors `Team` blue. Use `-- Team Blue` for the literal name.
  *
  */
 //#background
-export async function tgroupcreate(name: string) {
-    const promises = []
-    const groups = await tgroups()
+export async function tgroupcreate(...args: string[]) {
+    const props = parseNameAndColor(args)
+    const name = props.title
+    const { windowId, groups, active: currentTab, tabs } = await nativeGroupState()
+    if (groups.some(group => group.title === name)) throw new Error(`Tab group "${name}" already exists`)
 
-    if (groups.has(name) || name === "#") {
-        throw new Error(`Tab group "${name}" already exists`)
+    const seed = groups.length === 0
+        ? tabs.filter(tab => !tab.pinned && tab.groupId === -1)
+        : currentTab.groupId === -1 && !currentTab.pinned ? [currentTab] : []
+    if (seed.length) {
+        const groupId = await groupNativeTabs(windowId, seed.map(tab => tab.id), props)
+        if (seed.some(tab => tab.active)) await notifyTabGroup(currentTab.id, name)
+        else await activateNativeGroup(groupId, windowId)
+        return name
     }
 
-    if (groups.size > 0) {
-        await setWindowTgroup(name)
-        const initialUrl = await config.get("tabgroupnewtaburls")[name]
-        await tabopen(initialUrl)
-        promises.push(tgroupTabs(name, true).then(tabs => browserBg.tabs.hide(tabs.map(tab => tab.id))))
-    } else {
-        promises.push(
-            browser.tabs.query({ currentWindow: true, pinned: false }).then(tabs => {
-                setTabTgroup(
-                    name,
-                    tabs.map(({ id }) => id),
-                )
-                // trigger status line update
-                setContentStateGroup(name)
-            }),
-        )
-        promises.push(setWindowTgroup(name))
-    }
+    const initialUrl = await config.get("tabgroupnewtaburls")[name]
+    const newTab = await tabopen(initialUrl)
 
-    groups.add(name)
-    promises.push(setTgroups(groups))
-    return Promise.all(promises).then(() => name)
+    await groupNativeTabs(windowId, [newTab.id], props)
+
+    await browserBg.tabs.update(newTab.id, { active: true })
+    await notifyTabGroup(newTab.id, name)
+    return name
 }
 
 /**
- * Switch to a different tab group, hiding all other tabs.
+ * Expand the target group and activate its most recently used tab.
  *
  * "%" denotes the current tab group and "#" denotes the tab group that was
- * last active. "A" indates a tab group that contains an audible tab. Use
+ * last active. "A" indicates a tab group that contains an audible tab. Use
  * `:set completions.Tab.statusstylepretty true` to display a unicode character
  * instead.
  *
- * @param name The name of the tab group to switch to.
+ * @param nameParts An exact title takes precedence over a trailing color. Use `--` before a literal name.
  *
  * If the tab group does not exist, act like [[tgroupcreate]].
  *
  */
 //#background
-export async function tgroupswitch(name: string) {
+export async function tgroupswitch(...nameParts: string[]) {
+    const name = nameParts.join(" ")
+    if (!name) {
+        throw new Error("Tab group name is required")
+    }
     if (name === "#") {
         return tgrouplast().then(() => name)
     }
-    if (name == (await windowTgroup())) {
-        return
-    }
-
-    const groups = await tgroups()
-    if (groups.size > 0) {
-        if (groups.has(name)) {
-            return tgroupActivate(name).then(() => name)
-        } else {
-            return tgroupcreate(name).then(() => name)
-        }
-    } else {
-        return tgroupcreate(name).then(() => name)
-    }
+    const { groups, current, windowId } = await nativeGroupState()
+    // An exact title takes precedence over a trailing color.
+    const target = nativeGroupNamed(groups, name)
+        ?? nativeGroupNamed(groups, parseNameAndColor(nameParts).title)
+    if (!target) return tgroupcreate(...nameParts)
+    if (target.id !== current?.id) await activateNativeGroup(target.id, windowId)
+    return target.title
 }
 
 /**
@@ -3864,36 +3883,41 @@ export async function tgroupswitch(name: string) {
  */
 //#background
 export async function tgrouplast() {
-    if ((await tgroups()).size < 2) {
-        throw new Error("No last tab group")
-    }
-
-    return tgroupActivateLast()
+    const { alternate, windowId } = await nativeGroupState()
+    if (!alternate) throw new Error("No last tab group")
+    await activateNativeGroup(alternate.id, windowId)
+    return alternate.title ?? ""
 }
 
 /**
  * Rename the current tab group.
  *
- * @param name The new name of the tab group.
+ * @param nameParts The new name of the tab group.
  *
  */
 //#background
-export async function tgrouprename(name: string) {
-    if ((await tgroups()).size == 0) {
-        throw new Error("No tab groups exist")
+export async function tgrouprename(...nameParts: string[]) {
+    const name = nameParts.join(" ")
+    if (!name) {
+        throw new Error("Tab group name is required")
     }
-
-    return tgroupClearOldInfo(await windowTgroup(), name).then(() => {
-        // trigger status line update
-        setContentStateGroup(name)
-        return name
-    })
+    const { active, current, groups } = await nativeGroupState()
+    if (!current) throw new Error("Current tab is not in a tab group")
+    if (name === "#" || groups.some(group => group.id !== current.id && group.title === name)) {
+        throw new Error(`Tab group "${name}" already exists`)
+    }
+    await browserBg.tabGroups.update(current.id, { title: name })
+    await notifyTabGroup(active.id, name)
+    return name
 }
 
 /**
- * Close all tabs in a tab group and delete the group.
+ * DANGER: permanently close all tabs in a tab group and delete the group.
  *
- * @param name The name of the tab group to close. If not specified, close the
+ * This deletes tabs. To merely hide a group without closing anything, use
+ * [[tgroupcollapse]] instead.
+ *
+ * @param nameParts The name of the tab group to close. If not specified, close the
  * current tab group and switch to the previously active tab group.
  *
  * Do nothing if there is only one tab group - to discard all tab group
@@ -3901,100 +3925,230 @@ export async function tgrouprename(name: string) {
  *
  */
 //#background
-export async function tgroupclose(name?: string) {
-    const groups = await tgroups()
-    if (groups.size == 0) {
-        throw new Error("No tab groups exist")
-    } else if (groups.size == 1) {
-        throw new Error("This is the only tab group")
-    } else if (name !== undefined && name !== "#" && !groups.has(name)) {
-        throw new Error(`No tab group named "${name}"`)
-    } else if (groups.size > 1) {
-        const currentGroup = await windowTgroup()
-        let closeGroup = currentGroup
-        if (name === "#") {
-            closeGroup = await windowLastTgroup()
-            if (name === undefined) {
-                throw new Error("No alternate tab group")
-            }
-        } else if (name !== undefined) {
-            closeGroup = name
-        }
-        let newTabGroup = currentGroup
-        if (closeGroup === currentGroup) {
-            newTabGroup = await tgroupActivateLast()
-        }
-        await tgroupTabs(closeGroup).then(tabs => {
-            browser.tabs.remove(tabs.map(tab => tab.id))
-        })
-        return tgroupClearOldInfo(closeGroup).then(() => newTabGroup)
+export async function tgroupclose(...nameParts: string[]) {
+    const name = nameParts.length > 0 ? nameParts.join(" ") : undefined
+    const { groups, current, alternate, windowId } = await nativeGroupState()
+    if (name === undefined && !current) throw new Error("Current tab is not in a tab group")
+    const target = name === undefined ? current : name === "#" ? alternate : nativeGroupNamed(groups, name)
+    if (!target) throw new Error(name === "#" ? "No alternate tab group" : `No tab group named "${name}"`)
+    if (groups.length === 1) throw new Error("This is the only tab group")
+    if (target.id === current?.id) {
+        if (!alternate) throw new Error("No alternate tab group")
+        await activateNativeGroup(alternate.id, windowId)
     }
+    const tabs = await browserBg.tabs.query({ windowId, groupId: target.id })
+    if (!tabs.length) throw new Error("Tab group no longer exists")
+    await browser.tabs.remove(tabs.map(tab => tab.id))
+    return (target.id === current?.id ? alternate : current)?.title
 }
 
 /**
- * Move the current tab to another tab group, creating it if it does not exist.
+ * Attach the current tab to another tab group, creating it if it does not exist.
  *
- * @param name The name of the tab group to move the tab to.
+ * This is the explicit "add tab to group" command. [[tgroupmove]] is kept as
+ * an alias for backwards compatibility.
+ *
+ * @param nameParts The name of the tab group to attach the tab to.
  *
  * If this is the last tab in the tab group, also switch to tab group, keeping
  * the current tab active.
  *
  */
 //#background
-export async function tgroupmove(name: string) {
-    const groups = await tgroups()
-    const currentGroup = await windowTgroup()
-
-    if (groups.size == 0) {
-        throw new Error("No tab groups exist")
-    }
-    if (name == currentGroup) {
-        throw new Error(`Tab is already on group "${name}"`)
-    }
-    if (name === "#") {
-        name = await windowLastTgroup()
-        if (name === undefined) {
-            throw new Error("No alternate tab group")
-        }
-    }
-    if (!groups.has(name)) {
-        // Create new tab group if there isn't one with this name
-        groups.add(name)
-        await setTgroups(groups)
-    }
-
-    const tabCount = await tgroupTabs(currentGroup).then(tabs => tabs.length)
-
-    await setTabTgroup(name)
-    setContentStateGroup(name)
-    const currentTabId = await activeTabId()
-
-    // switch to other group if this is the last tab in the current group
-    if (tabCount == 1) {
-        return Promise.all([
-            tgroupClearOldInfo(currentGroup, name),
-            tgroupTabs(name).then(tabs => {
-                browserBg.tabs.show(tabs.map(tab => tab.id))
-            }),
-        ]).then(() => name)
-    } else {
-        const lastTabId = await tgroupLastTabId(currentGroup)
-        await tabSetActive(lastTabId)
-        return browser.tabs.hide(currentTabId).then(() => currentGroup)
-    }
+export async function tgroupattach(...nameParts: string[]) {
+    return tgroupmoveTab(nameParts.join(" "))
 }
 
 /**
- * Delete all tab group information for the current window and show all tabs.
+ * Move the current tab to another tab group, creating it if it does not exist.
+ *
+ * Prefer [[tgroupattach]] for adding tabs to groups. To reorder whole groups
+ * in the tab strip, use [[tgroupmovegroup]].
+ *
+ * @param nameParts The name of the tab group to move the tab to.
+ *
+ * If this is the last tab in the tab group, also switch to tab group, keeping
+ * the current tab active.
+ *
+ */
+//#background
+export async function tgroupmove(...nameParts: string[]) {
+    return tgroupmoveTab(nameParts.join(" "))
+}
+
+/** Shared implementation for [[tgroupattach]] and [[tgroupmove]]. */
+//#background_helper
+async function tgroupmoveTab(name: string) {
+    if (!name) {
+        throw new Error("Tab group name is required")
+    }
+    const { groups, active, current, alternate, windowId } = await nativeGroupState()
+    if (active.pinned) throw new Error("Unpin the tab before moving it to a group")
+    const target = name === "#" ? alternate : nativeGroupNamed(groups, name)
+    if (name === "#" && !target) throw new Error("No alternate tab group")
+    if (target && target.id === current?.id) throw new Error(`Tab is already on group "${name}"`)
+    const destination = target ? target.title ?? "" : name
+    const groupId = await groupNativeTabs(windowId, [active.id], target?.id ?? { title: name }, current?.id)
+    if (current) {
+        // Firefox moves both tabs in a split view together.
+        const remaining = await browserBg.tabs.query({ windowId, groupId: current.id })
+        if (remaining.length) {
+            remaining.sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0))
+            await tabSetActive(remaining[0])
+            return current.title ?? ""
+        }
+    }
+    if (target?.collapsed) await browserBg.tabGroups.update(groupId, { collapsed: false })
+    await notifyTabGroup(active.id, destination)
+    return destination
+}
+
+/**
+ * Ungroup all tabs in the current window without closing them.
  *
  */
 //#background
 export async function tgroupabort() {
-    if ((await tgroups()).size == 0) {
-        throw new Error("No tab groups exist")
-    }
+    const { tabs, groups, active, current } = await nativeGroupState()
+    if (!groups.length) throw new Error("No tab groups exist")
+    const ids = tabs.filter(tab => tab.groupId !== undefined && tab.groupId !== -1).map(tab => tab.id)
+    if (ids.length) await browserBg.tabs.ungroup(ids)
+    if (current) await notifyTabGroup(active.id, "")
+}
 
-    return clearAllTgroupInfo().then(() => undefined)
+/**
+ * Migrate legacy tab groups to native tab groups (Firefox 139+).
+ *
+ * This command is only available when the native tab groups API is present.
+ * It converts groups stored in browser.sessions to native Firefox groups.
+ *
+ */
+//#background
+export async function tgroupmigrate() {
+    const failures = await migrateToNativeGroups()
+    if (failures.length) throw new Error(`Migration incomplete. Legacy data retained for ${failures.join(", ")}`)
+}
+
+/**
+ * List available tab group colors for native tab groups.
+ *
+ */
+//#background
+export function tgroupcolors() {
+    if (hasNativeTabGroups()) {
+        fillcmdline_notrail("Available colors: " + NATIVE_TAB_GROUP_COLORS.join(", "))
+    } else {
+        fillcmdline_notrail("Colors only supported with native tab groups (Firefox 139+)")
+    }
+}
+
+/**
+ * Collect all ungrouped tabs in the current window into the named group.
+ *
+ * Once a group exists, [[tgroupcreate]] and [[tgroupswitch]] only use the
+ * current tab or a fresh tab when creating another group.
+ *
+ * @param args Group name and optional color. A final word listed by [[tgroupcolors]] sets the color if a name precedes it.
+ *
+ */
+//#background
+export async function tgroupcollect(...args: string[]) {
+    const props = parseNameAndColor(args)
+    const name = props.title
+    if (!hasNativeTabGroups()) {
+        throw new Error("Native tab groups API not available. Requires Firefox 139+.")
+    }
+    const { groups, windowId, tabs } = await nativeGroupState()
+    if (groups.some(group => group.title === name)) {
+        throw new Error(`Tab group "${name}" already exists`)
+    }
+    const ungroupedTabs = tabs.filter(tab => !tab.pinned && tab.groupId === -1)
+    if (ungroupedTabs.length === 0) {
+        throw new Error("No ungrouped tabs to collect")
+    }
+    const tabIds = ungroupedTabs.map(t => t.id).filter((id): id is number => id !== undefined)
+    await groupNativeTabs(windowId, tabIds, props)
+    const active = ungroupedTabs.find(tab => tab.active)
+    if (active) await notifyTabGroup(active.id, name)
+    return name
+}
+
+/**
+ * Collapse (minimize) a tab group without closing any tabs.
+ *
+ * @param nameParts The name of the group to collapse. Defaults to the current group. Use `#` for the previous group.
+ *
+ */
+//#background
+export async function tgroupcollapse(...nameParts: string[]) {
+    return setNativeGroupCollapsed(nameParts.join(" "), true)
+}
+
+/**
+ * Expand (unminimize) a tab group.
+ *
+ * @param nameParts The name of the group to expand. Defaults to the current group. Use `#` for the previous group.
+ *
+ */
+//#background
+export async function tgroupexpand(...nameParts: string[]) {
+    return setNativeGroupCollapsed(nameParts.join(" "), false)
+}
+
+/**
+ * Toggle a tab group's collapsed state.
+ *
+ * @param nameParts The name of the group to toggle. Defaults to the current group. Use `#` for the previous group.
+ *
+ */
+//#background
+export async function tgrouptoggle(...nameParts: string[]) {
+    return setNativeGroupCollapsed(nameParts.join(" "), "toggle")
+}
+
+/**
+ * Switch to the next tab group in tab-strip order, wrapping round.
+ *
+ * The group equivalent of [[tabnext_gt]]: expands the group and activates
+ * its most recently used tab.
+ *
+ */
+//#background
+export async function tgroupnext() {
+    return cycleNativeGroup(1)
+}
+
+/**
+ * Switch to the previous tab group in tab-strip order, wrapping round.
+ *
+ * The group equivalent of [[tabprev]].
+ *
+ */
+//#background
+export async function tgroupprev() {
+    return cycleNativeGroup(-1)
+}
+
+/**
+ * Move the current tab group next to another tab group in the tab strip.
+ *
+ * Unlike [[tgroupmove]] (which moves the current *tab* into a group), this
+ * reorders whole groups. The current group is placed immediately before the
+ * target group.
+ *
+ * @param nameParts The target tab group name or `#` for the previous group.
+ *
+ */
+//#background
+export async function tgroupmovegroup(...nameParts: string[]) {
+    const name = nameParts.join(" ")
+    if (!name) {
+        throw new Error("Target tab group name is required")
+    }
+    if (!hasNativeTabGroups()) {
+        throw new Error("Moving tab groups requires native tab groups (Firefox 139+).")
+    }
+    return moveNativeGroup(name)
 }
 
 // }}}
@@ -4442,6 +4596,10 @@ export async function yankimage(url: string): Promise<void> {
  * "%" denotes the current tab and "#" denotes the tab that was last accessed in this window.  "P", "A", "M" and "D" indicate tab status (i.e. a pinned, audible, muted or discarded tab).  Use `:set completions.Tab.statusstylepretty true` to display unicode characters instead.  "P","A","M","D" can be used to filter by tab status in either setting.
  *
  * A non integer string means to search the URL and title for matches, in this window if called from tab, all windows if called from taball. Title matches can contain '*' as a wildcard.
+ *
+ * With native tab groups, `:tab` completions list only tabs in the current
+ * group; use `:taball` (bind `B`) to list and jump to tabs in other groups.
+ * Jumping this way automatically expands the target group.
  */
 //#background
 export async function tab(...id: string[]) {
@@ -4494,7 +4652,25 @@ export async function tabrename(index: string, ...name: string[]) {
 //#background
 export async function tab_helper(interactive: boolean, anyWindow: boolean, ...key: string[]) {
     const id = key.join(" ")
-    if (Number.isInteger(Number(id))) return tabIndexSetActive(Number(id))
+    if (Number.isInteger(Number(id))) {
+        const index = Number(id)
+
+        // `:tab` completions display numbers relative to the active native
+        // group, so resolve numerics the same way. `:taball` stays global,
+        // as do ungrouped tabs.
+        if (!anyWindow && hasNativeTabGroups()) {
+            const current = await activeTab()
+            if (current.groupId !== undefined && current.groupId !== -1) {
+                const tabs = (await getSortedTabs()).filter(tab => tab.groupId === current.groupId)
+                if (tabs.length > 0) {
+                    const wrappedIndex = (index - 1).mod(tabs.length) + 1
+                    return tabSetActive(tabs[wrappedIndex - 1])
+                }
+            }
+        }
+
+        return tabIndexSetActive(index)
+    }
     if (id === "#") return tabIndexSetActive(id)
 
     if (id !== null && id !== undefined && !/\d+\.\d+/.exec(id)) {
@@ -4512,15 +4688,15 @@ export async function tab_helper(interactive: boolean, anyWindow: boolean, ...ke
             if (interactive && results.size > 1) return fillcmdline_notrail(anyWindow ? "taball" : "tab", id)
             const firstTab = results.values().next().value
             await browser.windows.update(firstTab.windowId, { focused: true })
-            return browser.tabs.update(firstTab.id, { active: true })
+            return tabSetActive(firstTab)
         }
         throw new Error("No tab found matching: " + id)
     }
 
     const [winid, tabindex_number] = await parseWinTabIndex(id)
-    const tabid = (await browser.tabs.query({ windowId: winid, index: tabindex_number }))[0].id
+    const [target] = await browser.tabs.query({ windowId: winid, index: tabindex_number })
     await browser.windows.update(winid, { focused: true })
-    return browser.tabs.update(tabid, { active: true })
+    return tabSetActive(target)
 }
 
 // }}}

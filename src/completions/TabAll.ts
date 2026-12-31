@@ -3,7 +3,7 @@ import { browserBg, getSortedTabs, prevActiveTab } from "@src/lib/webext"
 import * as Containers from "@src/lib/containers"
 import * as Completions from "@src/completions"
 import * as config from "@src/lib/config"
-import { tabTgroup } from "@src/lib/tab_groups"
+import { hasNativeTabGroups } from "@src/lib/tab_groups"
 import { TabCompletionSource } from "@src/completions/TabBase"
 
 class TabAllCompletionOption
@@ -185,18 +185,15 @@ export class TabAllCompletionSource extends TabCompletionSource {
         const includedTabs = tabs.filter(
             tab => !excludeCurrentWindow || tab.windowId !== currentWindow.id,
         )
-        const tabGroups = await Promise.all(
-            includedTabs.map(tab =>
-                tabTgroup(tab.id).catch(() => undefined),
-            ),
-        )
+        const groups = hasNativeTabGroups() ? await browserBg.tabGroups.query({}) : []
+        const titleById = new Map(groups.map(group => [group.id, group.title]))
         const containerMap = new Map()
         containerList.forEach(container =>
             containerMap.set(container.cookieStoreId, container),
         )
         if (!this.isCurrentUpdate(generation)) return
         const options = includedTabs.map(
-            (tab, index) =>
+            tab =>
                 new TabAllCompletionOption(
                     tab.id.toString(),
                     tab,
@@ -206,7 +203,7 @@ export class TabAllCompletionSource extends TabCompletionSource {
                     containerMap.get(tab.cookieStoreId) ||
                         Containers.DefaultContainer,
                     tab.incognito,
-                    tabGroups[index],
+                    titleById.get(tab.groupId),
                 ),
         )
 

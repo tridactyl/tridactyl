@@ -2,6 +2,10 @@
 
 # Release 1.25.3 / Unreleased
 
+- New features
+
+    - Tridactyl now requires Firefox 139 or later and the `tabGroups` permission to manage native tab groups. Run `:tgroupmigrate` to convert existing Tridactyl groups ([#5361](https://github.com/tridactyl/tridactyl/pull/5361)).
+
 - Miscellaneous
 
     - 'defuddle', the `:reader` library, is now lazy-loaded, saving a fair chunk of RAM ([#5598](https://github.com/tridactyl/tridactyl/issues/5598))

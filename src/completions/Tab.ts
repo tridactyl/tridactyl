@@ -5,6 +5,7 @@ import * as Containers from "@src/lib/containers"
 import * as Completions from "@src/completions"
 import * as config from "@src/lib/config"
 import { TabCompletionSource } from "@src/completions/TabBase"
+import { hasNativeTabGroups } from "@src/lib/tab_groups"
 
 class BufferCompletionOption
     extends Completions.CompletionOptionHTML
@@ -207,6 +208,12 @@ export class BufferCompletionSource extends TabCompletionSource {
         ])
         if (!this.isCurrentUpdate(generation)) return
         let tabs = sortedTabs
+        if (prefix === "tab" && hasNativeTabGroups()) {
+            const activeTab = tabs.find(tab => tab.active)
+            if (activeTab?.groupId !== undefined && activeTab.groupId !== -1) {
+                tabs = tabs.filter(tab => tab.groupId === activeTab.groupId)
+            }
+        }
         if (prefix === "tabmove") {
             const activeTab = tabs.find(tab => tab.active)
             tabs = tabs.filter(tab => tab.pinned === activeTab.pinned)
@@ -271,7 +278,7 @@ export class BufferCompletionSource extends TabCompletionSource {
             return
         }
 
-        const optionSet = prefix === "tabmove" ? prefix : "default"
+        const optionSet = prefix === "tab" || prefix === "tabmove" ? prefix : "default"
         const cacheHit =
             !this.optionsDirty && !wasHidden && this.optionSet === optionSet
         let options: BufferCompletionOption[]

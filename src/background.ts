@@ -8,7 +8,8 @@ import { omniscient_controller } from "@src/lib/omniscient_controller"
 import * as perf from "@src/perf"
 import { listenForCounters, statsLogger } from "@src/perf"
 import * as messaging from "@src/lib/messaging"
-import { messageTabChanges } from "@src/background/tab_changes"
+import { tabTgroup } from "@src/lib/tab_groups"
+import { listenForTabGroupChanges, messageTabChanges } from "@src/background/tab_changes"
 import * as excmds_background from "@src/.excmds_background.generated"
 import { CmdlineCmds } from "@src/background/commandline_cmds"
 import { EditorCmds } from "@src/background/editor"
@@ -144,6 +145,7 @@ browser.tabs.onUpdated.addListener(
     },
 )
 browser.tabs.onActivated.addListener(tabChangeListener("tab_activated"))
+listenForTabGroupChanges()
 
 // Update on navigation too (but remember that sometimes people open tabs in the background :) )
 browser.webNavigation.onDOMContentLoaded.addListener(() => {
@@ -286,6 +288,7 @@ const messages = {
         downloadUrlAs: download_background.downloadUrlAs,
     },
     browser_proxy_background: { shim: proxy_background.shim },
+    tab_groups_background: { tabTgroup },
     omniscient_background: omniscient_controller,
 }
 export type Messages = typeof messages
