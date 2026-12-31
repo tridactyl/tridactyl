@@ -18,7 +18,7 @@ function getVoiceFromName(name: string | "default"): SpeechSynthesisVoice {
  *
  * @param text      the text to read out
  */
-export function readText(text: string): void {
+export function readText(text: string): SpeechSynthesisUtterance {
     if (window.speechSynthesis.getVoices().length === 0) {
         // should try to warn user? This apparently can happen on some machines
         // TODO: Implement when there's an error feedback mechanism
@@ -44,6 +44,7 @@ export function readText(text: string): void {
     }
 
     window.speechSynthesis.speak(utterance)
+    return utterance
 }
 
 /**
@@ -55,6 +56,9 @@ export type Action = "stop" | "play" | "pause" | "playpause"
 export function doAction(action: Action): void {
     const synth = window.speechSynthesis
 
+    const options = { detail: action, cancelable: true }
+    const event = new CustomEvent("tridactyl-tts", options)
+    if (location.protocol === "moz-extension:" && !dispatchEvent(event)) return
     switch (action) {
         case "play":
             synth.resume()
@@ -81,4 +85,9 @@ export function listVoices(): string[] {
     const voices = window.speechSynthesis.getVoices()
 
     return voices.map(voice => voice.name)
+}
+
+export function speechChunks(text: string) {
+    const chunk = /\S.{0,78}[.!?](?=\s|$)|\S.{0,79}(?=\s|$)|\S.{0,79}/gu
+    return text.match(chunk) ?? []
 }

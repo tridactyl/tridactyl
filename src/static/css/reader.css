@@ -101,11 +101,17 @@ body {
     hyphens: auto;
 }
 
+#tridactyl-reader-shell {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    text-align: center;
+}
+
 #reader-content {
     border: 0;
-    height: 100%;
-    inset: 0;
-    position: fixed;
+    flex: 1;
+    min-height: 0;
     width: 100%;
 }
 
