@@ -1,9 +1,27 @@
 import {
     afterPageLoad,
+    getElemsBySelector,
     getSelector,
     isTextEditable,
     setupFocusHandler,
 } from "@src/lib/dom"
+
+test("selector queries share shadow roots only within one hint invocation", () => {
+    document.body.innerHTML = "<div></div>"
+    const host = document.querySelector("div")
+    const root = host.attachShadow({ mode: "closed" })
+    root.innerHTML = "<a></a><button></button>"
+    const get = jest.fn(() => root)
+    Object.defineProperty(host, "openOrClosedShadowRoot", { get })
+
+    const roots = new Map<Document, ShadowRoot[]>()
+    expect(getElemsBySelector("a", [], roots)).toEqual([root.firstChild])
+    expect(getElemsBySelector("button", [], roots)).toEqual([root.lastChild])
+    expect(get).toHaveBeenCalledTimes(1)
+
+    getElemsBySelector("a", [], new Map())
+    expect(get).toHaveBeenCalledTimes(2)
+})
 
 test("getSelector handles numeric ancestor IDs", () => {
     document.body.innerHTML = '<div id="40796595"><textarea></textarea></div>'
