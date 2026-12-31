@@ -1,5 +1,16 @@
 # Tridactyl changelog
 
+# Release 1.25.3 / Unreleased
+
+- Miscellaneous
+
+    - 'defuddle', the `:reader` library, is now lazy-loaded, saving a fair chunk of RAM ([#5598](https://github.com/tridactyl/tridactyl/issues/5598))
+    - the mode indicator does less computation, decreasing keypress lag ([#5596](https://github.com/tridactyl/tridactyl/issues/5596))
+    - cache parsed key sequences to reduce keypress lag ([#5597](https://github.com/tridactyl/tridactyl/issues/5597))
+    - bin obsolete excmd parameter maps to reduce RAM usage ([#5599](https://github.com/tridactyl/tridactyl/issues/5599))
+    - only add proxy request listener when a proxy is defined, speeding up every request ([#5602](https://github.com/tridactyl/tridactyl/issues/5602))
+    - tridactyl versions are now benchmarked once a week at https://compute.olie.science/tridactyl-bench/
+
 # Release 1.25.2 / 2026-12-14
 
 - New features
