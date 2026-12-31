@@ -54,6 +54,53 @@ function distance(l1: number, r1: number, l2: number, r2: number): number {
     }
 }
 
+/** De-overlap hint labels in memory using a 2D spatial grid. @hidden */
+export function deOverlapHints(labels: { x: number; y: number; width: number; height: number; rect: { right: number } }[]) {
+    labels.sort((a, b) => a.y - b.y)
+    if (labels.length < 2) return
+    const avg = labels.reduce((s, l) => s + Math.max(l.width, l.height), 0) / labels.length
+    const cell = isFinite(avg) && avg > 0 ? Math.max(16, Math.min(512, Math.ceil(avg))) : 64
+    const buckets = new Map<number, number[]>()
+    const seen = new Int32Array(labels.length)
+    const cands: number[] = []
+    let stamp = 1
+    const forCells = (l: typeof labels[0], fn: (key: number) => void) => {
+        for (let cx = Math.floor(l.x / cell); cx <= Math.floor((l.x + l.width) / cell); cx++)
+            for (let cy = Math.floor(l.y / cell); cy <= Math.floor((l.y + l.height) / cell); cy++)
+                fn((cx + 0x2000000) * 0x4000000 + cy + 0x2000000)
+    }
+    for (let i = 0; i < labels.length; i++) {
+        const l = labels[i]
+        for (let moved = true; moved; ) {
+            moved = false
+            cands.length = 0
+            const s = stamp++
+            forCells(l, key => {
+                for (const idx of buckets.get(key) ?? []) {
+                    if (seen[idx] === s) continue
+                    seen[idx] = s
+                    cands.push(idx)
+                }
+            })
+            cands.sort((a, b) => a - b)
+            for (const idx of cands) {
+                const o = labels[idx]
+                if (l.x < o.x + o.width && l.x + l.width > o.x && l.y < o.y + o.height && l.y + l.height > o.y) {
+                    if (o.x + o.width < l.rect.right) l.x = o.x + o.width
+                    else l.y = o.y + o.height
+                    moved = true
+                    break
+                }
+            }
+        }
+        forCells(l, key => {
+            const b = buckets.get(key)
+            if (b) b.push(i)
+            else buckets.set(key, [i])
+        })
+    }
+}
+
 /** Simple container for the state of a single frame's hints.
  * @hidden
  * */
@@ -65,6 +112,9 @@ class HintState {
     readonly highlightHost: Element | null = null
     readonly outlineHost: Element | null = null
     readonly hints: Hint[] = []
+    readonly clientRects = new WeakMap<Element, DOMRectList>()
+    private frameByDoc: Map<Document, HTMLIFrameElement | HTMLFrameElement> | null = null
+    private frameOffsets = new Map<Document, { top: number; left: number }>()
     public selectedHints: Hint[] = []
     public filter = ""
     public hintchars = ""
@@ -119,19 +169,43 @@ class HintState {
             )
     }
 
+    getClientRects(el: Element): DOMRectList {
+        return this.clientRects.get(el) ?? this.clientRects.set(el, el.getClientRects()).get(el)
+    }
+
+    getFrameOffset(doc: Document): { top: number; left: number } {
+        if (this.frameOffsets.has(doc)) return this.frameOffsets.get(doc)
+        if (!this.frameByDoc) {
+            this.frameByDoc = new Map()
+            for (const f of DOM.getAllDocumentFrames()) {
+                try {
+                    if (f.contentDocument) this.frameByDoc.set(f.contentDocument, f)
+                } catch {}
+            }
+        }
+        let top = 0
+        let left = 0
+        for (let cur: Document | null = doc; cur && cur !== document; ) {
+            const frame = this.frameByDoc.get(cur)
+            const r = frame?.getClientRects()[0]
+            if (!r || frame.ownerDocument === cur) break
+            top += r.top
+            left += r.left
+            cur = frame.ownerDocument
+        }
+        return this.frameOffsets.set(doc, { top, left }).get(doc)
+    }
+
     // move overlapping hints around
     deOverlap() {
-        this.hints.sort((a, b) => a.y - b.y)
-        const visited: Hint[] = []
-        for (const h of this.hints) {
-            for (const vh of visited) {
-                if (h.overlapsWith(vh)) {
-                    if (vh.x + vh.width < h.rect.right) h.x = vh.x + vh.width
-                    else h.y = vh.y + vh.height
-                }
+        if (this.hints.length > 1) {
+            for (const h of this.hints) {
+                const r = h.flag.getClientRects()[0]
+                if (r) [h.width, h.height] = [r.width, r.height]
             }
-            visited.push(h)
+            deOverlapHints(this.hints)
         }
+        for (const h of this.hints) h.applyPosition()
     }
 
     changeFocusedHintIndex(offset) {
@@ -794,8 +868,8 @@ class Hint {
 
     public width = 0
     public height = 0
-    private _x = 0
-    private _y = 0
+    public x = 0
+    public y = 0
 
     constructor(
         public readonly target: Element,
@@ -806,20 +880,12 @@ class Hint {
     ) {
         this.unfilteredName = name
         // We need to compute the offset for elements that are in an iframe
-        let offsetTop = 0
-        let offsetLeft = 0
+        const { top: offsetTop, left: offsetLeft } =
+            target.ownerDocument === document ? { top: 0, left: 0 } : modeState.getFrameOffset(target.ownerDocument)
         const pad = 4
-        if (target.ownerDocument !== document) {
-            const iframe = DOM.getAllDocumentFrames().find(
-                frame => frame.contentDocument === target.ownerDocument,
-            )
-            const rect = iframe.getClientRects()[0]
-            offsetTop += rect.top
-            offsetLeft += rect.left
-        }
 
         // Find the first visible client rect of the target
-        const clientRects = target.getClientRects()
+        const clientRects = modeState.getClientRects(target)
         let rect = clientRects[0]
         for (const recti of clientRects) {
             if (recti.bottom + offsetTop > 0 && recti.right + offsetLeft > 0) {
@@ -896,7 +962,7 @@ class Hint {
     }
 
     public static isHintable(target: Element): boolean {
-        return DOM.isNodeAlive(target) && target.getClientRects().length > 0
+        return DOM.isNodeAlive(target) && (modeState?.getClientRects(target) ?? target.getClientRects()).length > 0
     }
 
     setName(n: string) {
@@ -962,41 +1028,10 @@ class Hint {
         this.onSelect(this)
     }
 
-    set x(X: number) {
-        this._x = X
-        this.updatePosition()
-    }
-
-    get x() {
-        return this._x
-    }
-
-    set y(Y: number) {
-        this._y = Y
-        this.updatePosition()
-    }
-
-    get y() {
-        return this._y
-    }
-
-    public overlapsWith(h: Hint) {
-        if (h.width == 0) h.width = h.flag.getClientRects()[0].width
-        if (h.height == 0) h.height = h.flag.getClientRects()[0].height
-        if (this.width == 0) this.width = this.flag.getClientRects()[0].width
-        if (this.height == 0) this.height = this.flag.getClientRects()[0].height
-        return (
-            this.x < h.x + h.width &&
-            this.x + this.width > h.x &&
-            this.y < h.y + h.height &&
-            this.y + this.height > h.y
-        )
-    }
-
-    private updatePosition() {
+    public applyPosition() {
         this.flag.style.cssText = `
-        top: ${this._y}px !important;
-        left: ${this._x}px !important;
+        top: ${this.y}px !important;
+        left: ${this.x}px !important;
         `
     }
 }
@@ -1371,6 +1406,7 @@ export async function hintables(
  */
 function changeHintablesToLargestChild(elements: Element[], includeInvisible: boolean): Element[] {
     const hideObscured = config.get("hinthideobscured") === "true"
+    const rects = new WeakMap<Element, DOMRect>()
     elements.forEach((element, index) => {
         if (element.childNodes.length === 0) return
         let largestChild: Element
@@ -1379,14 +1415,14 @@ function changeHintablesToLargestChild(elements: Element[], includeInvisible: bo
             const currentChild = c as Element
             if (
                 !largestChild ||
-                isElementLargerThan(currentChild, largestChild)
+                isElementLargerThan(currentChild, largestChild, rects)
             ) {
                 largestChild = currentChild
             }
         })
         // Change element if child is larger
         if (
-            isElementLargerThan(largestChild, element) &&
+            isElementLargerThan(largestChild, element, rects) &&
             (includeInvisible ||
                 (DOM.isPainted(largestChild as HTMLElement) &&
                     (!hideObscured || DOM.isUnobscured(largestChild))))
@@ -1401,14 +1437,14 @@ function changeHintablesToLargestChild(elements: Element[], includeInvisible: bo
  * Returns true if e1 is larger than e2, otherwise false.
  * @hidden
  */
-function isElementLargerThan(e1: Element, e2: Element): boolean {
+function isElementLargerThan(e1: Element, e2: Element, rects: WeakMap<Element, DOMRect>): boolean {
     if (typeof e1.getBoundingClientRect !== "function") {
         return false
     } else if (typeof e2.getBoundingClientRect !== "function") {
         return true
     }
-    const e1BR = e1.getBoundingClientRect()
-    const e2BR = e2.getBoundingClientRect()
+    const e1BR = rects.get(e1) ?? rects.set(e1, e1.getBoundingClientRect()).get(e1)
+    const e2BR = rects.get(e2) ?? rects.set(e2, e2.getBoundingClientRect()).get(e2)
     return e1BR.height > e2BR.height && e1BR.width > e2BR.width
 }
 
