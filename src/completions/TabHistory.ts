@@ -33,7 +33,6 @@ export class TabHistoryCompletionSource extends Completions.CompletionSourceFuse
     constructor(private _parent) {
         super(["back", "forward"], "TabHistoryCompletionSource", "Tab history")
 
-        this.updateOptions()
         this._parent.appendChild(this.node)
     }
 
@@ -111,14 +110,16 @@ export class TabHistoryCompletionSource extends Completions.CompletionSourceFuse
         else return `${day} day${day == 1 ? "" : "s"} ago`
     }
 
-    private async updateOptions(exstr = "") {
-        this.lastExstr = exstr
+    private async updateOptions(exstr: string) {
+        const [prefix] = this.splitOnPrefix(exstr)
+        if (!prefix) return this.updateChain()
 
         const tab = await browserBg.tabs.query({
             active: true,
             currentWindow: true,
         })
         let history = await browserBg.sessions.getTabValue(tab[0].id, "history")
+        if (exstr !== this.lastExstr) return
         if (!history) history = { list: [] }
         const tree = this.makeTree(history["list"])
         if (tree.length > 0) {
