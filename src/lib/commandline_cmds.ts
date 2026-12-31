@@ -1,18 +1,6 @@
 import { messageOwnTab } from "@src/lib/messaging"
 import * as State from "@src/state"
-import { contentState } from "@src/content/state_content"
 import * as config from "@src/lib/config"
-
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
-
-async function awaitProxyEq(proxy, a: string, b: string) {
-    let counter = 0
-    while (proxy[a] != proxy[b] && counter < 50) {
-        await sleep(10)
-        counter += 1
-    }
-    return proxy[a] == proxy[b]
-}
 
 // One day we'll use typeof commandline_state from commandline_frame.ts
 export function getCommandlineFns(cmdline_state: {
@@ -41,11 +29,7 @@ export function getCommandlineFns(cmdline_state: {
          */
         next_completion: async (increment = "1") => {
             const count = Number(increment)
-            await awaitProxyEq(
-                contentState,
-                "current_cmdline",
-                "cmdline_filter",
-            )
+            if (!(await cmdline_state.waitForCompletions())) return
             await Promise.all(
                 cmdline_state.activeCompletions?.map(comp => comp.next(count)) || [],
             )
@@ -62,11 +46,7 @@ export function getCommandlineFns(cmdline_state: {
          */
         prev_completion: async (increment = "1") => {
             const count = Number(increment)
-            await awaitProxyEq(
-                contentState,
-                "current_cmdline",
-                "cmdline_filter",
-            )
+            if (!(await cmdline_state.waitForCompletions())) return
             await Promise.all(
                 cmdline_state.activeCompletions?.map(comp => comp.prev(count)) || [],
             )
@@ -90,11 +70,7 @@ export function getCommandlineFns(cmdline_state: {
          * Inserts the currently selected completion and a space in the command line.
          */
         insert_completion: async () => {
-            await awaitProxyEq(
-                contentState,
-                "current_cmdline",
-                "cmdline_filter",
-            )
+            if (!(await cmdline_state.waitForCompletions())) return
             const completionSource = cmdline_state.getActiveCompletionSource()
             const completion = completionSource?.completion
             if (cmdline_state.activeCompletions) {
@@ -218,11 +194,7 @@ export function getCommandlineFns(cmdline_state: {
          * Execute the content of the command line and hide it.
          **/
         accept_line: async () => {
-            await awaitProxyEq(
-                contentState,
-                "current_cmdline",
-                "cmdline_filter",
-            )
+            if (!(await cmdline_state.waitForCompletions())) return
             const command =
                 cmdline_state.getCompletion() || cmdline_state.clInput.value
 
@@ -254,6 +226,7 @@ export function getCommandlineFns(cmdline_state: {
             execute_ex_on_all(cmdline_state, excmd),
 
         copy_completion: async () => {
+            if (!(await cmdline_state.waitForCompletions())) return
             const command = cmdline_state.getCompletion()
             await cmdline_state.fns.hide_and_clear()
             return messageOwnTab("controller_content", "acceptExCmd", [
@@ -263,12 +236,13 @@ export function getCommandlineFns(cmdline_state: {
     }
 }
 
-function execute_ex_on_x(
+async function execute_ex_on_x(
     args_only: boolean,
     cmdline_state,
     excmd: string,
     args?: string,
 ) {
+    if (args === undefined && !(await cmdline_state.waitForCompletions())) return
     args ??=
         cmdline_state.getCompletion(args_only) || cmdline_state.clInput.value
     const cmdToExec = (excmd ? excmd + " " : "") + args

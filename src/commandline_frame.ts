@@ -98,8 +98,8 @@ const commandline_state = {
      */
     isVisible: false,
     keyEvents: new Array<MinimalKey>(),
-    initialClInputValue: "",
     refresh_completions,
+    waitForCompletions,
     resolveCloseWaiters,
     state,
 }
@@ -108,10 +108,11 @@ const commandline_state = {
 theme(document.querySelector(":root"))
 
 /** @hidden **/
-function resizeArea() {
+async function resizeArea() {
     if (commandline_state.isVisible) {
-        Messaging.messageOwnTab("commandline_content", "show")
         if (document.activeElement !== commandline_state.clInput) focus()
+        // Finish showing the results before a queued Enter can hide the frame.
+        await Messaging.messageOwnTab("commandline_content", "show")
     }
 }
 window.addEventListener("tridactyl-refresh-completions", resizeArea)
@@ -205,43 +206,27 @@ function resolveCloseWaiters() {
 
 /** @hidden **/
 export function focus() {
-    function consumeBufferedPageKeys(bufferedPageKeys: string[]) {
-        const clInputStillFocused =
-            window.document.activeElement === commandline_state.clInput
-        logger.debug(
-            "stop_buffering_page_keys response received, bufferedPageKeys = ",
-            bufferedPageKeys,
-            "clInputStillFocused = " + clInputStillFocused,
-        )
-        if (bufferedPageKeys.length !== 0) {
-            const currentClInputValue = commandline_state.clInput.value
-            const initialClInputValue = commandline_state.initialClInputValue
-            logger.debug(
-                "Consuming buffered page keys",
-                bufferedPageKeys,
-                "initialClInputValue = " + initialClInputValue,
-                "currentClInputValue = " + currentClInputValue,
-            )
-            // Native events are assumed to be character keydown events,
-            // i.e. characters appended at the end of clInput.
-            commandline_state.clInput.value =
-                initialClInputValue +
-                bufferedPageKeys.join("") +
-                currentClInputValue.substring(initialClInputValue.length)
-            // Update completion.
-            clInputValueChanged()
-        }
-    }
+    const session = commandSession
     commandline_state.clInput.focus()
     commandline_state.clInput.removeEventListener("blur", noblur)
     commandline_state.clInput.addEventListener("blur", noblur)
-    logger.debug(
-        "commandline_frame clInput focus(), activeElement is clInput: " +
-            (window.document.activeElement === commandline_state.clInput),
-    )
-    Messaging.messageOwnTab("stop_buffering_page_keys").then(
-        consumeBufferedPageKeys,
-    )
+    if (session.buffer) return
+    // Keep frame keys behind page keys until the message arrives.
+    session.buffer = []
+    function replay(pageKeys: [MinimalKey, string][]) {
+        if (session !== commandSession) return
+        const frameKeys = session.buffer
+        session.buffer = undefined
+        for (const [key, raw] of pageKeys.concat(frameKeys)) {
+            if (session !== commandSession) break
+            // Messaging strips the MinimalKey prototype.
+            handleKey(new MinimalKey(key.key, key), raw)
+        }
+    }
+    Messaging.messageOwnTab("stop_buffering_page_keys").then(replay, error => {
+        logger.error(error)
+        replay([])
+    })
 }
 
 /** @hidden **/
@@ -257,99 +242,125 @@ let history_called = false
 /** @hidden **/
 let prev_cmd_called_history = false
 
-let commandSession = { pending: 0, queue: [Promise.resolve()] }
+function newSession() {
+    return {
+        pending: 0,
+        buffer: undefined as [MinimalKey, string][] | undefined,
+        queue: Promise.resolve(),
+        refresh: Promise.resolve<void[]>([]),
+        scheduled: undefined as Promise<void> | undefined,
+        lastStart: -Infinity,
+    }
+}
+
+let commandSession = newSession()
 const nativeInsertFallbacks = new Map<object, () => boolean>()
 
-/** @hidden **/
-commandline_state.clInput.addEventListener(
-    "keydown",
-    guarded(keyevent => {
-        logger.debug(
-            "commandline_frame clInput keydown event listener",
-            keyevent,
-        )
-        const session = commandSession
-        commandline_state.keyEvents.push(minimalKeyFromKeyboardEvent(keyevent))
-        const response = keyParser(commandline_state.keyEvents)
-        const [funcname, ...args] = response.value?.startsWith("ex.")
-            ? response.value.slice(3).split(/\s+/)
-            : []
-        const command =
-            commandline_state.fns[funcname as keyof typeof commandline_state.fns]
-        const nativeInsertFallback = nativeInsertFallbacks.get(command)
-        const commandArgument = args.length
-            ? args.join(" ")
-            : nativeInsertFallback && keyevent.key.length === 1
-              ? keyevent.key
-              : undefined
-        const insertCharacterNatively =
-            args.length === 0 &&
-            keyevent.key.length === 1 &&
-            !(keyevent.altKey || keyevent.ctrlKey || keyevent.metaKey) &&
-            session.pending === 0 &&
-            nativeInsertFallback?.()
-        if (response.isMatch && !insertCharacterNatively) {
-            keyevent.preventDefault()
-            keyevent.stopImmediatePropagation()
-        } else {
-            // Ideally, all keys that aren't explicitly bound to an ex command
-            // should be bound to a "self-insert" command that would input the
-            // key itself. Because it's not possible to generate events as if
-            // they originated from the user, we can't do this, but we still
-            // need to simulate it, in order to have history() work.
-            prev_cmd_called_history = false
-        }
-        if (response.value) {
-            commandline_state.keyEvents = []
-            history_called = false
-            if (insertCharacterNatively) return
-
-            // If excmds start with 'ex.' they're coming back to us anyway, so skip that.
-            // This is definitely a hack. Should expand aliases with exmode, etc.
-            // but this whole thing should be scrapped soon, so whatever.
-            if (funcname) {
-                session.pending++
-
-                session.queue[session.queue.length - 1].then(() => {
-                    session.queue.push(
-                        (async () => {
-                            if (session === commandSession) await command(commandArgument)
-                        })()
-                            .catch((error): void => void logger.error(error))
-                            .finally(() => session.pending--),
-                    )
-                    if (session === commandSession)
-                        prev_cmd_called_history = history_called
-                })
-            } else {
-                // Send excmds directly to our own tab, which fixes the
-                // old bug where a command would be issued in one tab but
-                // land in another because the active tab had
-                // changed. Background-mode excmds will be received by the
-                // own tab's content script and then bounced through a
-                // shim to the background, but the latency increase should
-                // be acceptable becuase the background-mode excmds tend
-                // to be a touch less latency-sensitive.
-                Messaging.messageOwnTab("controller_content", "acceptExCmd", [
-                    response.value,
-                    "commandline",
-                ]).then(_ => (prev_cmd_called_history = history_called))
-            }
-        } else {
-            commandline_state.keyEvents = response.keys
-        }
-    }),
-    true,
-)
-
-let refreshQueue: Promise<void | void[]> = Promise.resolve()
-export function refresh_completions(exstr: string) {
+function enqueue(action: () => unknown) {
     const session = commandSession
-    const result = refreshQueue.then(() =>
-        session === commandSession ? refreshCompletions(exstr) : undefined,
-    )
-    refreshQueue = result.catch((): void => undefined)
+    session.pending++
+    session.queue = session.queue
+        .then(async () => {
+            if (session !== commandSession) return
+            history_called = false
+            await action()
+            if (session === commandSession) prev_cmd_called_history = history_called
+        })
+        .catch((error): void => void logger.error(error))
+        .finally(() => session.pending--)
+}
+
+function handleKey(key: MinimalKey, raw: string, event?: Event) {
+    commandline_state.keyEvents.push(key)
+    const response = keyParser(commandline_state.keyEvents)
+    commandline_state.keyEvents = response.keys
+    const [funcname, ...args] = response.value?.startsWith("ex.")
+        ? response.value.slice(3).split(/\s+/)
+        : []
+    const command =
+        commandline_state.fns[funcname as keyof typeof commandline_state.fns]
+    const fallback = nativeInsertFallbacks.get(command)
+    const plain = !key.keyup && !(key.altKey || key.ctrlKey || key.metaKey)
+    const native = event && commandSession.pending === 0
+    const insertNatively =
+        native && plain && raw.length === 1 && !args.length && fallback?.()
+    if (!response.isMatch || insertNatively) {
+        if (!key.keyup) prev_cmd_called_history = false
+        if (native || !plain || (raw.length !== 1 && raw !== "Backspace")) return
+        // Replay edits that Firefox could not apply in the focused input.
+        event?.preventDefault()
+        enqueue(() => {
+            const input = commandline_state.clInput
+            if (raw === "Backspace") tri_editor.delete_backward_char(input)
+            else
+                input.setRangeText(raw, input.selectionStart, input.selectionEnd, "end")
+            clInputValueChanged()
+        })
+        return
+    }
+    event?.preventDefault()
+    event?.stopImmediatePropagation()
+    if (!response.value) return
+    // Escape can cancel a selection waiting on a slow source.
+    if (command === commandline_state.fns.hide_and_clear) {
+        void commandline_state.fns.hide_and_clear()
+    } else if (funcname) {
+        const arg = args.length
+            ? args.join(" ")
+            : fallback && raw.length === 1
+              ? raw
+              : undefined
+        enqueue(() => command(arg))
+    } else {
+        enqueue(() =>
+            Messaging.messageOwnTab("controller_content", "acceptExCmd", [
+                response.value,
+                "commandline",
+            ]),
+        )
+    }
+}
+
+for (const type of ["keydown", "keyup"]) {
+    commandline_state.clInput.addEventListener(type, guarded(event => {
+        const key = minimalKeyFromKeyboardEvent(event)
+        if (commandSession.buffer) {
+            event.preventDefault()
+            event.stopImmediatePropagation()
+            commandSession.buffer.push([key, event.key])
+        } else {
+            handleKey(key, event.key, event)
+        }
+    }), true)
+}
+
+const COMPLETION_THROTTLE_MS = 50
+
+export function refresh_completions(exstr: string, fromInput = false) {
+    const session = commandSession
+    const result = session.refresh.then(async () => {
+        if (session !== commandSession) return []
+        if (fromInput && exstr !== commandline_state.clInput.value) return []
+        const results = await refreshCompletions(exstr)
+        if (session === commandSession) contentState.cmdline_filter = exstr
+        return results
+    })
+    session.refresh = result.catch(error => {
+        logger.error(error)
+        return []
+    })
     return result
+}
+
+async function waitForCompletions() {
+    const session = commandSession
+    let round: typeof session.refresh
+    do {
+        if (session.scheduled !== undefined) await session.scheduled
+        round = session.refresh
+        await round
+    } while (session.scheduled !== undefined || round !== session.refresh)
+    return session === commandSession
 }
 
 function refreshCompletions(exstr: string) {
@@ -365,58 +376,34 @@ function refreshCompletions(exstr: string) {
                         return resizeArea()
                     }
                 })
-                .catch(err => console.error(err)),
+                .catch(err => {
+                    comp.deselect()
+                    comp.state = "hidden"
+                    console.error(err)
+                }),
         ),
     )
 }
 
-/** @hidden **/
-let onInputPromise: Promise<void | void[]> = Promise.resolve()
-const COMPLETION_THROTTLE_MS = 50
-let completionTimer: ReturnType<typeof setTimeout>
-let lastCompletionStarted = -Infinity
-/** @hidden **/
-commandline_state.clInput.addEventListener("input", () => {
-    logger.debug("commandline_frame clInput input event listener")
-    clInputValueChanged()
-})
+commandline_state.clInput.addEventListener("input", clInputValueChanged)
 
-/** @hidden **/
-async function updateCompletions(exstr: string, session = commandSession) {
-    lastCompletionStarted = performance.now()
-    await onInputPromise
-    if (session !== commandSession) return
-    if (exstr !== commandline_state.clInput.value) {
-        contentState.cmdline_filter = exstr
-        return
-    }
-
-    onInputPromise = refresh_completions(exstr)
-    onInputPromise.then(() => {
-        contentState.cmdline_filter = exstr
-    })
-}
-
-/** @hidden **/
 function clInputValueChanged() {
-    const exstr = commandline_state.clInput.value
-    const session = commandSession
-    contentState.current_cmdline = exstr
+    contentState.current_cmdline = commandline_state.clInput.value
     contentState.cmdline_filter = ""
+    const session = commandSession
+    function updateCompletions() {
+        session.scheduled = undefined
+        if (session !== commandSession) return
+        session.lastStart = performance.now()
+        void refresh_completions(commandline_state.clInput.value, true)
+    }
     // Run immediately when idle, otherwise retain one trailing refresh.
-    clearTimeout(completionTimer)
-    const delay =
-        COMPLETION_THROTTLE_MS - (performance.now() - lastCompletionStarted)
-    if (delay <= 0) void updateCompletions(exstr, session)
+    if (session.scheduled !== undefined) return
+    const delay = COMPLETION_THROTTLE_MS - (performance.now() - session.lastStart)
+    if (delay <= 0) updateCompletions()
     else
-        completionTimer = setTimeout(
-            () =>
-                void updateCompletions(
-                    commandline_state.clInput.value,
-                    session,
-                ),
-            delay,
-        )
+        session.scheduled = new Promise<void>(resolve => setTimeout(resolve, delay))
+            .then(updateCompletions)
 }
 
 /** @hidden **/
@@ -428,11 +415,7 @@ let cmdline_history_current = ""
  *  Otherwise, no need to pass an argument.
  */
 export function clear(evlistener = false) {
-    if (evlistener) {
-        commandSession = { pending: 0, queue: [Promise.resolve()] }
-        clearTimeout(completionTimer)
-        lastCompletionStarted = -Infinity
-    }
+    if (evlistener) commandSession = newSession()
     if (evlistener) prev_cmd_called_history = false
     if (evlistener)
         commandline_state.clInput.removeEventListener("blur", noblur)
@@ -495,7 +478,6 @@ export function fillcmdline(
     )
     if (trailspace) commandline_state.clInput.value = newcommand + " "
     else commandline_state.clInput.value = newcommand
-    commandline_state.initialClInputValue = commandline_state.clInput.value
     commandline_state.isVisible = true
     const closed = wait ? waitForClose() : undefined
     let result = Promise.resolve([])
