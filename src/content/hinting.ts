@@ -68,6 +68,7 @@ class HintState {
     public selectedHints: Hint[] = []
     public filter = ""
     public hintchars = ""
+    private cleanedUp = false
 
     constructor(
         public filterFunc: HintFilter,
@@ -100,6 +101,10 @@ class HintState {
      * Remove hinting elements and classes from the DOM
      */
     cleanUpHints() {
+        // Selection can clear the hints before the mode change triggers cleanup.
+        if (this.cleanedUp) return
+        this.cleanedUp = true
+
         // Undo any alterations of the hinted elements
         for (const hint of this.hints) {
             hint.hidden = true
