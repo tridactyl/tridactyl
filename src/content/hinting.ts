@@ -805,17 +805,18 @@ class Hint {
         classes?: string[],
     ) {
         this.unfilteredName = name
-        // We need to compute the offset for elements that are in an iframe
+        // Convert the target's viewport coordinates to this document's viewport.
         let offsetTop = 0
         let offsetLeft = 0
         const pad = 4
-        if (target.ownerDocument !== document) {
-            const iframe = DOM.getAllDocumentFrames().find(
-                frame => frame.contentDocument === target.ownerDocument,
-            )
-            const rect = iframe.getClientRects()[0]
-            offsetTop += rect.top
-            offsetLeft += rect.left
+        let targetDocument = target.ownerDocument
+        while (targetDocument !== document) {
+            const frame = targetDocument.defaultView?.frameElement
+            if (!frame) break
+            const rect = frame.getBoundingClientRect()
+            offsetTop += rect.top + frame.clientTop
+            offsetLeft += rect.left + frame.clientLeft
+            targetDocument = frame.ownerDocument
         }
 
         // Find the first visible client rect of the target
