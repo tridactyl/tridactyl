@@ -56,6 +56,7 @@ export interface HintOptions {
  */
 export class HintConfig implements HintOptions {
     public rapid = false
+    public refresh = false
     public textFilter = null
     public openMode = OpenMode.Default
     public includeInvisible = false
@@ -131,6 +132,10 @@ export class HintConfig implements HintOptions {
                                     break
                                 case "q":
                                     result.rapid = true
+                                    break
+                                case "R":
+                                    result.rapid = true
+                                    result.refresh = true
                                     break
                                 case "f":
                                     newState = State.ExpectF

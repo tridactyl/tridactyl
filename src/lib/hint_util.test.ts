@@ -141,6 +141,7 @@ const testCases = [
             warnings: [],
         },
     },
+    { sources: ["-R", "-qR"], expected: { rapid: true, refresh: true, warnings: [] } },
     {
         sources: ["-qpipe a href"],
         expected: {
