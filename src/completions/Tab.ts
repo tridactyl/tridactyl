@@ -26,10 +26,11 @@ class BufferCompletionOption
         // pre contains max four uppercase characters for tab status.
         // If statusstylepretty is set to true replace use unicode characters,
         // but keep plain letters in hidden column for completion.
+        const symbols = config.get("completions", "Tab", "statussymbols")
         let preplain = ""
-        if (tab.active) preplain += "%"
+        if (tab.active) preplain += symbols.current
         else if (isAlternative) {
-            preplain += "#"
+            preplain += symbols.alternate
             this.value = "#"
         }
         let pre = preplain
@@ -157,7 +158,10 @@ export class BufferCompletionSource extends TabCompletionSource {
                     return [{ option: match, score: 0 }]
                 }
                 return this.TabscoredOptionsStartsWithN(targetIndex, options)
-            } else if (args[0] === "#") {
+            } else if (
+                args[0] === "#" ||
+                args[0] === config.get("completions", "Tab", "statussymbols", "alternate")
+            ) {
                 for (const [_index, option] of enumerate(options)) {
                     if (option.isAlternative) {
                         return [
