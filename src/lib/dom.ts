@@ -812,6 +812,9 @@ export function getLastUsedInput(): HTMLElement {
  * */
 function onPageFocus(elem: HTMLElement): boolean {
     try {
+        // Don't let a page steal focus from an open command line.
+        if (elem.ownerDocument?.activeElement?.id === "cmdline_iframe")
+            return false
         elem = elem.openOrClosedShadowRoot
             ? elem.openOrClosedShadowRoot.activeElement as HTMLElement
             : elem
