@@ -100,6 +100,23 @@ export type LoggingLevel = "never" | "error" | "warning" | "info" | "debug"
  *
  * If the setting you are changing has a dot or period character (.) in it, it cannot be set with `:set` directly. You must either use a helper command for that specific setting - e.g. `:seturl` or `:autocontain`, or you must use Tridactyl's JavaScript API with `:js tri.config.set("path", "to", "key", "value")` to set `{path: {to: {key: value}}}`.
  *
+ * ### Platform-specific defaults
+ *
+ * The tables below show the common defaults. Tridactyl applies additional defaults for your operating system;
+ * use `:viewconfig nmaps` and `:viewconfig browsermaps` to inspect the effective bindings.
+ *
+ * On Linux, these additional normal-mode hints require the native messenger and `xdotool`:
+ *
+ * - `;x`: move the pointer to a hinted element and left-click.
+ * - `;c`: move the pointer to a hinted element and right-click.
+ * - `;:`: move the pointer to a hinted element without clicking.
+ * - `;X`: move the pointer to a hinted element and Ctrl+Shift+left-click.
+ * - `;n`: right-click a hinted element and press `m` for the split-window menu action.
+ *
+ * On Windows, `<A-6>` is the browser-wide binding for `buffer #` (switch to the previous tab),
+ * while `<C-6>` is bound in normal, insert, input and ignore modes on pages where Tridactyl runs.
+ * Windows also has its own `nativeinstallcmd`, `downloadforbiddenchars` and `downloadforbiddennames` defaults.
+ *
  */
 export class default_config {
     /**
