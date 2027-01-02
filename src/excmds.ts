@@ -98,7 +98,6 @@ import * as hint_util from "@src/lib/hint_util"
 import { OpenMode } from "@src/lib/hint_util"
 import * as Proxy from "@src/lib/proxy"
 import * as arg from "@src/lib/arg_util"
-import * as R from "ramda"
 import * as treestyletab from "@src/interop/tst"
 import { uuidv4 } from "@src/lib/math"
 import { ABOUT_PAGES } from "@src/lib/about_pages"
@@ -2871,7 +2870,8 @@ export async function winmerge(...windowIds: string[]) {
     const target_wins = windowIds.length > 0 ? await Promise.all(windowIds.map(windowId => browser.windows.get(parseInt(windowId, 10), { populate: true }))) : await browser.windows.getAll({ populate: true })
     const active_win = await browser.windows.getCurrent()
     return target_wins.forEach(target_win => {
-        const [pinned_tabs, other_tabs] = R.splitWhen(t => !t.pinned, target_win.tabs)
+        const pinned_tabs = target_win.tabs.filter(t => t.pinned)
+        const other_tabs = target_win.tabs.filter(t => !t.pinned)
         return Promise.all([
             browser.tabs.move(
                 pinned_tabs.map(t => t.id),

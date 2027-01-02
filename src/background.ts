@@ -25,7 +25,6 @@ import * as webext from "@src/lib/webext"
 import { AutoContain } from "@src/lib/autocontainers"
 import * as extension_info from "@src/lib/extension_info"
 import * as omnibox from "@src/background/omnibox"
-import * as R from "ramda"
 import * as webrequests from "@src/background/webrequests"
 import * as commands from "@src/background/commands"
 import * as browser_action from "@src/background/browser_action"
@@ -55,7 +54,6 @@ import { tabsProxy } from "@src/lib/tabs"
             ? value.then(console.log).catch(console.error)
             : console.log(value),
     contentLocation: window.location,
-    R,
     perf,
     meta,
     tabs: tabsProxy,

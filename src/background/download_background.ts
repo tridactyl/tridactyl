@@ -4,7 +4,6 @@
 
 import * as Native from "@src/lib/native"
 import * as config from "@src/lib/config"
-import * as R from "ramda"
 import { getDownloadFilenameForUrl } from "@src/lib/url_util"
 
 /** Construct an object URL string from a given data URL
@@ -150,12 +149,8 @@ export async function downloadUrlAs(
                      )
 
                     const code2human = n =>
-                        R.defaultTo(
-                            "Unknown error",
-                            { 1: "File already exists", 2: "Other OS error" }[
-                                n
-                            ],
-                        )
+                        ({ 1: "File already exists", 2: "Other OS error" })[n] ??
+                        "Unknown error"
                     if (operation.code != 0) {
                         reject(
                             new Error(

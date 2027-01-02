@@ -60,7 +60,6 @@ import "@src/lib/number.clamp"
 import * as genericParser from "@src/parsers/genericmode"
 import * as perf from "@src/perf"
 import state, * as State from "@src/state"
-import * as R from "ramda"
 import {
     MinimalKey,
     minimalKeyFromKeyboardEvent,
@@ -451,9 +450,10 @@ async function history(n: number) {
     }
 
     // Check for matches in history, removing duplicates
-    const matches = R.reverse(
-        R.uniq(R.reverse(await State.getAsync("cmdHistory"))),
-    ).filter(key => key.startsWith(HISTORY_SEARCH_STRING))
+    const commands = await State.getAsync("cmdHistory")
+    const matches = [...new Set(commands.slice().reverse())]
+        .reverse()
+        .filter(key => key.startsWith(HISTORY_SEARCH_STRING))
     if (commandline_state.cmdline_history_position === 0) {
         cmdline_history_current = commandline_state.clInput.value
     }

@@ -66,7 +66,6 @@ const styling = await import("@src/content/styling")
 const updates = await import("@src/lib/updates")
 const urlutils = await import("@src/lib/url_util")
 const scrolling = await import("@src/content/scrolling")
-const R = await import("ramda")
 const visual = await import("@src/lib/visual")
 const metadata = await import("@src/.metadata.generated")
 const { tabTgroup } = await import("@src/lib/tab_groups")
@@ -294,7 +293,6 @@ window["tri"] = {
     styling,
     contentLocation: window.location,
     perf,
-    R,
     updates,
     urlutils,
 }

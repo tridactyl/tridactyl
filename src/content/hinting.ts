@@ -37,7 +37,6 @@ import {
 import { contentState, addContentStateChangedListener } from "@src/content/state_content"
 import * as config from "@src/lib/config"
 import Logger from "@src/lib/logging"
-import * as R from "ramda"
 
 /** @hidden */
 const logger = new Logger("hinting")
@@ -1144,7 +1143,9 @@ function filterHintsSimple(fstr) {
     // such that smaller numbers couldn't be selected
     const hints =
         config.get("hintnames") == "numeric"
-            ? R.sortBy(R.pipe(R.prop("name"), parseInt), modeState.hints)
+            ? modeState.hints
+                  .slice()
+                  .sort((a, b) => parseInt(a.name, 10) - parseInt(b.name, 10))
             : modeState.hints
 
     for (const h of hints) {

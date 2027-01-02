@@ -22,7 +22,6 @@
 */
 
 /** */
-import * as R from "ramda"
 import { filter, find } from "@src/lib/itertools"
 import { Parser } from "@src/lib/nearley_utils"
 import * as config from "@src/lib/config"
@@ -295,7 +294,8 @@ export function parse(
         const released = originalKeyseq.pop()
         const isDown = key =>
             key.key === released?.key && !key.keyup && !key.repeat
-        const downIndex = R.findLastIndex(isDown, originalKeyseq)
+        let downIndex = originalKeyseq.length - 1
+        while (downIndex >= 0 && !isDown(originalKeyseq[downIndex])) downIndex--
         if (released?.keyup && downIndex >= 0) {
             const mappingsBeforeRelease = completions(originalKeyseq, map)
             originalKeyseq.splice(downIndex + 1, 0, released)
@@ -553,7 +553,7 @@ export function parseMapstr(mapstr: string) {
         hasExplicitDirection = hasExplicitDirection || explicitDirection
         keyseq.push(explicitDirection ? key : new MinimalKey(key.key, key))
         if (mapstr.length > 0 && !explicitDirection)
-            keyseq.push(new MinimalKey(key.key, R.mergeRight(key, { keyup: true, optional: true })))
+            keyseq.push(new MinimalKey(key.key, { ...key, keyup: true, optional: true }))
     }
     return { keyseq, hasExplicitDirection }
 }
@@ -596,7 +596,7 @@ export function mozMapToMinimalKey(mozmap: string): MinimalKey {
         metaKey: arr.includes("Command"),
     }
     let key = arr[arr.length - 1]
-    key = R.propOr(key.toLowerCase(), key, commandKey2jsKey)
+    key = commandKey2jsKey[key] ?? key.toLowerCase()
     // TODO: support mediakeys: https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/commands#Media_keys
 
     return new MinimalKey(key, modifiers)
@@ -616,7 +616,7 @@ export function minimalKeyToMozMap(key: MinimalKey): string {
     const jsKey2commandKey = Object.fromEntries(
         Object.entries(commandKey2jsKey).map(([key, value]) => [value, key]),
     )
-    mozMap.push(R.propOr(key.key.toUpperCase(), key.key, jsKey2commandKey))
+    mozMap.push(jsKey2commandKey[key.key] ?? key.key.toUpperCase())
     return mozMap.join("+")
 }
 
@@ -734,8 +734,8 @@ browser.storage.onChanged.addListener(changes => {
 
 // ideally this would get called via a config.addChangeListener but they are not fired for mysterious reasons
 function updateBaseLayout() {
-    KEYCODETRANSLATEMAP = R.mergeRight(
-        config.keyboardlayouts[config.get("keyboardlayoutbase")],
-        config.get("keyboardlayoutoverrides"),
-    )
+    KEYCODETRANSLATEMAP = {
+        ...config.keyboardlayouts[config.get("keyboardlayoutbase")],
+        ...config.get("keyboardlayoutoverrides"),
+    }
 }
